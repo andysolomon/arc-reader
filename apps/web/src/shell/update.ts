@@ -6,6 +6,8 @@ import { Update } from "foldkit";
 import { modifyFields } from "foldkit/struct";
 import type { Url } from "foldkit/url";
 import type { MicService } from "@readaloud/practice/mic";
+import type * as AuthModel from "../auth/model";
+import * as Auth from "../auth/update";
 import type * as PracticeModel from "../practice/model";
 import * as Practice from "../practice/update";
 import {
@@ -49,13 +51,26 @@ const foldPractice = Update.foldChild({
   toParentMessage: toPractice,
 });
 
-/** Arriving at a page: an unknown one goes back to the front door, and Practice starts afresh. */
+// The sign-in screen ---------------------------------------------------------------------------
+
+const toAuth = (message: AuthModel.Message) => Message.GotAuthMessage({ message });
+
+const foldAuth = Update.foldChild({
+  update: Auth.update,
+  read: (model: Model) => model.auth,
+  write: (model: Model, auth: AuthModel.Model) => modifyFields(model, { auth: () => Option.some(auth) }),
+  toParentMessage: toAuth,
+});
+
+/** Arriving at a page: an unknown one goes back to the front door, and Practice and sign-in start afresh. */
 function arrive(model: Model, pathname: string): Return {
   if (!isPage(pathname)) return { model: modifyFields(model, { pathname: () => pathname }), commands: [NavigateTo({ path: "/", replace: true })] };
   const entering = isPractice(pathname) && !isPractice(model.pathname);
   const next = modifyFields(model, {
     pathname: () => pathname,
     practice: (practice) => (isPractice(pathname) ? practice : Option.none()),
+    // Sign-in starts from the address already given; it has nothing to load.
+    auth: (auth) => (!isAuth(pathname) ? Option.none() : Option.isSome(auth) ? auth : Option.some(Auth.init({ email: model.world.email ?? "", builtInProxy: model.world.builtInProxy }).model)),
   });
   const moved = pathname !== model.pathname;
   return {
@@ -162,12 +177,13 @@ export const update = (model: Model, message: Message): Return =>
 
     // The Practice screen
     GotPracticeMessage: ({ message }) => foldPractice(model, message),
+    GotAuthMessage: ({ message }) => foldAuth(model, message),
   });
 
 // INIT ------------------------------------------------------------------------------------------
 
 export function init(flags: Flags, url: Url): Return {
-  const model: Model = { pathname: "", breakpoint: flags.breakpoint, world: flags.world, practice: Option.none() };
+  const model: Model = { pathname: "", breakpoint: flags.breakpoint, world: flags.world, practice: Option.none(), auth: Option.none() };
   const arrived = arrive(model, url.pathname);
   const commands = [
     ApplyTheme({ id: flags.world.theme }),

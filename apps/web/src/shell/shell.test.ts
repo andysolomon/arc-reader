@@ -17,7 +17,7 @@ import { HoldShortcuts, Island, view } from "./view";
 
 const WORLD: World = {
   theme: "dark", themeName: "ReadAloud Dark", scheme: "dark", background: "#161412",
-  railOpen: true, email: null, localVoice: false, speechApi: true, audioLimit: 1, libraryCount: 3,
+  railOpen: true, email: null, localVoice: false, builtInProxy: true, speechApi: true, audioLimit: 1, libraryCount: 3,
   docId: null, playing: false, speed: 1, voiceName: "Easton",
   focus: false, menuOpen: false, shortcutsOpen: false, offline: false,
   preparing: null, preparationError: null, speechError: null, reconnecting: false, toast: null,
@@ -29,7 +29,7 @@ const url = (pathname: string, search?: string): Url => ({
 });
 
 const at = (pathname: string, world: Partial<World> = {}, breakpoint: Model["breakpoint"] = "lg"): Model =>
-  ({ pathname, breakpoint, world: { ...WORLD, ...world }, practice: Option.none() });
+  ({ pathname, breakpoint, world: { ...WORLD, ...world }, practice: Option.none(), auth: Option.none() });
 
 const names = (model: Model, message: Message) => update(model, message).commands?.map((command) => command.name) ?? [];
 const commandsOf = (model: Model, message: Message) => update(model, message).commands?.map((command) => [command.name, command.args]) ?? [];

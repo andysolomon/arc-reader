@@ -608,7 +608,7 @@ The AWS target does not deploy Cadence yet.
 
 ### ReadAloud on Foldkit
 
-ReadAloud is moving the same way, a piece at a time. The shell is a Foldkit application (`apps/web/src/shell`): it owns the URL and draws the frame around every screen, meaning the sidebar, the phone's tab bar, the theme, the banners, the toast, the keyboard sheet and the keyboard map. Practice runs inside it as a child program (`apps/web/src/practice`), started when `/practice` opens and let go, microphone and all, when it closes.
+ReadAloud is moving the same way, a piece at a time. The shell is a Foldkit application (`apps/web/src/shell`): it owns the URL and draws the frame around every screen, meaning the sidebar, the phone's tab bar, the theme, the banners, the toast, the keyboard sheet and the keyboard map. Practice (`apps/web/src/practice`) and sign-in (`apps/web/src/auth`) run inside it as child programs, each started when its page opens and let go when it closes; Practice lets go of the microphone too.
 
 The screens that are still React draw into empty elements the shell leaves for them, as do the sidebar's list of documents, the player and pull to reload. One React root fills them through portals (`shell/react/islands.tsx`), so they still share one router and one set of providers. Both sides move through one browser history (`shell/history.ts`): React Router's navigator writes to it, and the shell hears every move.
 

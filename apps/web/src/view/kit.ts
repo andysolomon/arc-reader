@@ -37,6 +37,59 @@ export const iconButton = <M>(h: HtmlBuilder<M>, { label, size = 36, className, 
     h.OnClick(onClick),
   ], children);
 
+type Variant = "primary" | "secondary" | "ghost" | "danger" | "link";
+type Size = "sm" | "md" | "lg" | "xl";
+
+const SIZES: Record<Size, string> = {
+  sm: "h-[34px] px-3 text-[13px] gap-1.5",
+  md: "h-10 px-4 text-[14px] gap-2",
+  lg: "h-[46px] px-4 text-[15px] gap-2",
+  xl: "h-[52px] pl-[22px] pr-[10px] text-[16px] gap-3 font-semibold",
+};
+
+const VARIANTS: Record<Variant, string> = {
+  primary: "bg-accent text-accent-fg border-0 font-semibold transition-transform duration-fast ease-out hover:-translate-y-px active:scale-[.98] motion-reduce:transform-none",
+  secondary: "bg-bg2 text-fg border border-line hover:bg-bg3",
+  ghost: "bg-transparent text-fg2 border-0 hover:bg-bg3 hover:text-fg",
+  danger: "bg-transparent text-danger border border-line hover:bg-bg3",
+  link: "bg-transparent text-fg2 border-0 p-0 h-auto hover:text-fg",
+};
+
+const spinner = <M>(h: HtmlBuilder<M>): Html =>
+  h.span([h.AriaHidden(true), h.Class("inline-block size-3.5 rounded-full border-[1.5px] border-current border-r-transparent animate-spin motion-reduce:animate-none")]);
+
+export interface ButtonOptions<M> {
+  variant?: Variant;
+  size?: Size;
+  loading?: boolean;
+  disabled?: boolean;
+  leading?: Html;
+  trailing?: Html;
+  className?: string;
+  pressed?: boolean;
+  type?: "button" | "submit";
+  onClick?: M;
+  attrs?: ReadonlyArray<Attribute<M> | ChildAttribute>;
+}
+
+/** packages/ui's Button. A link-styled button takes no size. */
+export function button<M>(h: HtmlBuilder<M>, { variant = "secondary", size = "sm", loading, disabled, leading, trailing, className, pressed, type = "button", onClick, attrs = [] }: ButtonOptions<M>, children: Children): Html {
+  const off = !!(disabled || loading);
+  return h.button([
+    h.Type(type),
+    h.Disabled(off),
+    ...(loading ? [h.Attribute("aria-busy", "true")] : []),
+    h.Class(cn("inline-flex items-center justify-center whitespace-nowrap select-none", size === "xl" ? "rounded-panel" : "rounded-control", variant !== "link" && SIZES[size], VARIANTS[variant], off && "opacity-50 pointer-events-none", className)),
+    ...(pressed === undefined ? [] : [h.AriaPressed(String(pressed))]),
+    ...(onClick ? [h.OnClick(onClick)] : []),
+    ...attrs,
+  ], [
+    ...(loading ? [spinner(h)] : leading ? [h.span([h.Class("grid text-fg2 [.bg-accent_&]:text-accent-fg")], [leading])] : []),
+    ...children,
+    ...(trailing ? [h.span([h.Class("grid")], [trailing])] : []),
+  ]);
+}
+
 const FOCUSABLE = 'a[href],button:not([disabled]),input,textarea,select,[tabindex]:not([tabindex="-1"])';
 
 /**

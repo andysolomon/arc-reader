@@ -5,7 +5,7 @@
  */
 import type { Stream } from "effect";
 import { getTheme, systemTheme } from "@readaloud/tokens";
-import { hasSpeechApi } from "../engine/providers";
+import { hasSpeechApi, usesBuiltInProxy } from "../engine/providers";
 import { LOCAL_ENGINE } from "../engine/types";
 import { useLibrary } from "../state/library";
 import { usePlayer } from "../state/player";
@@ -28,6 +28,7 @@ export function readWorld(): World {
     railOpen: settings.railOpen,
     email: settings.email,
     localVoice: settings.engine === LOCAL_ENGINE,
+    builtInProxy: usesBuiltInProxy(),
     speechApi: hasSpeechApi(),
     audioLimit: settings.audioLimit,
     libraryCount: useLibrary.getState().items.length,
