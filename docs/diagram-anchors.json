@@ -1,7 +1,5 @@
 {
  "apps/web/ios/App/App/AppDelegate.swift:58": "@objc(DeviceSpeechPlugin)",
- "apps/web/src/App.tsx:62": "const stopSync = startLibrarySync(() => {",
- "apps/web/src/App.tsx:73": "return (",
  "apps/web/src/components/ArticleSummary.tsx:27": "<Button leading={<Play size={14} strokeWidth={1.5} />} onClick={() => void usePlayer.getState().open(record, { summary: true, autoplay: true })}>",
  "apps/web/src/data/voices.ts:147": "export const DEFAULT_VOICE_ID = PHONON_PREFIX + \"Easton\";",
  "apps/web/src/engine/audio.ts:8": "export async function clipVoicedShare(blob: Blob): Promise<number | undefined> {",
@@ -123,6 +121,8 @@
  "apps/web/src/routes/ReadNew.tsx:15": "export function ReadNew() {",
  "apps/web/src/routes/ReadNew.tsx:19": "useEffect(() => {",
  "apps/web/src/routes/ReadNew.tsx:22": "const autoplay = useSettings.getState().autoplayShare;",
+ "apps/web/src/shell/react/islands.tsx:45": "<Routes>",
+ "apps/web/src/shell/subscriptions.ts:45": "librarySync: Subscription.persistentEntry(listening<Message>((emit) => startLibrarySync(() => emit(Message.ChangedLibraryElsewhere())))),",
  "apps/web/src/state/categories.ts:28": "async suggest(rec, { quiet = false } = {}) {",
  "apps/web/src/state/library.ts:87": "async create({ text, title, source, domain, voice = null, meta, links = [] }) {",
  "apps/web/src/state/player.ts:86": "clearOffline: () => void;",

@@ -11,7 +11,7 @@ import { usePreparation } from "../state/preparation";
 import { toast } from "../state/toast";
 import { agoLabel, dateLabel } from "../lib/dates";
 import { openDocument } from "../lib/openDoc";
-import { FOCUS_SEARCH_EVENT } from "../hooks/useShortcuts";
+import { FOCUS_SEARCH_EVENT } from "../shell/shortcuts";
 import { useBreakpoint, useIsTouch } from "../hooks/useMedia";
 import { audioCache } from "../lib/db";
 import { syncLibrary, useLibrarySync } from "../lib/librarySync";

@@ -1,7 +1,7 @@
 import { defineConfig, loadEnv } from "vite";
-import react from "@vitejs/plugin-react";
-import { publicAccess } from "../web/vite.gate";
-import { mounted, practiceApi } from "./vite.server";
+import { foldkit } from "@foldkit/vite-plugin";
+import { publicAccess } from "../web/vite.gate.ts";
+import { mounted, practiceApi } from "./vite.server.ts";
 
 export default defineConfig(({ mode }) => {
   // Server-side only (no VITE_ prefix): never reaches the bundle.
@@ -15,7 +15,7 @@ export default defineConfig(({ mode }) => {
       mounted(),
       // The same token as ReadAloud: on one address, its cookie opens both.
       publicAccess(env, { app: "Cadence", message: "This Cadence is private. Open it with your access link.", relativeRedirect: true }),
-      react(),
+      foldkit(),
     ],
     server: { port: 5183, strictPort: true, allowedHosts: [".ts.net"], proxy },
     preview: { port: 4183, strictPort: true, allowedHosts: [".ts.net"], proxy },

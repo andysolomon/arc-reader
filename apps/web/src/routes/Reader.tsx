@@ -12,7 +12,7 @@ import { usePlayer } from "../state/player";
 import { toast } from "../state/toast";
 import { useBreakpoint } from "../hooks/useMedia";
 import { useBack } from "../hooks/useBack";
-import { useCycleTheme } from "../components/Rail";
+import { useCycleTheme } from "../hooks/useCycleTheme";
 import { JAMAICAN_PATOIS_VOICE_ID } from "../data/voices";
 import { hasSummary, summaryModelLabel } from "../lib/summary";
 import { useLlm } from "../state/llm";

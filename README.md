@@ -2,13 +2,13 @@
 
 # ReadAloud
 
-Paste anything. Hear it read. A React + Vite PWA that streams text-to-speech passage by passage, highlights the sentence being read, remembers your place, and works offline with a local voice.
+Paste anything. Hear it read. A Vite PWA, moving from React to Foldkit, that streams text-to-speech passage by passage, highlights the sentence being read, remembers your place, and works offline with a local voice.
 
 ## Layout
 
 ```
-apps/web          The app (Vite + React 18 + TypeScript, React Router, Zustand, Framer Motion, PWA)
-apps/cadence      Cadence: Reading Practice as an app of its own, on the same practice engine
+apps/web          The app (Vite + TypeScript, PWA): a Foldkit shell and Practice screen, the other screens still React 18 + Zustand
+apps/cadence      Cadence: Reading Practice as an app of its own, on the same practice engine (Foldkit + Effect, no React)
 packages/practice The practice engine both apps share: passages, the judge, scoring, progress, the live coach
 packages/ui       Component library (Tailwind + Morphicons + Lucide) with Storybook
 packages/tokens   CSS variables for all 8 themes, a Tailwind preset, and a WCAG contrast check
@@ -562,6 +562,18 @@ Paste a Gemini API key in **Settings → Practice** (from aistudio.google.com/ap
 
 Both apps import the engine from `packages/practice` (`@readaloud/practice/<module>`), and each tells it once how to reach a server and how to speak (`configurePractice` in `packages/practice/src/host.ts`): ReadAloud uses the voice and speech server chosen in Settings (`apps/web/src/lib/practiceHost.ts`), Cadence uses ReadAloud's default voice, Phonon's Easton, and falls back to the browser's own voice (`apps/cadence/src/host.ts`). Progress is separate: Cadence keeps its readers under `cadence:practice` in the browser, ReadAloud under `readaloud:practice`.
 
+Cadence is a Foldkit program: The Elm Architecture on Effect, with no React. It is the first app moved off React; ReadAloud follows screen by screen, and the web server's `/api` routes move to an Effect server after that. Everything a screen shows is one Model (`src/model.ts`), changed only by a pure `update` (`src/update.ts`) in answer to Messages. Side effects are values `update` returns or the Model implies:
+
+| Where | What |
+|---|---|
+| `src/commands.ts` | One-off work: load a passage, judge a take, look a word up, save progress. Each is an Effect that ends in a Message, including when it fails. |
+| `src/subscriptions.ts` | Work that lasts as long as the Model says: the voice reading a passage, the recording's seconds and wave, the live coach, Escape on an open sheet. Changing the Model stops it. |
+| `src/mic.ts` | The microphone, held open exactly while the Model's `mic` is not Idle, so leaving a screen mid-take can't leave it on. |
+| `src/view/` | One file per screen: a pure function of the Model. |
+| `src/entry.ts` | Boots the runtime. The only file that touches `document`. |
+
+The practice engine is unchanged and still promise-based, because ReadAloud's React screens call it too; a Command wraps each call, and stopping the Command aborts the request. Progress is still stored in the form the React app wrote (`fromStored` and `toStored` in `packages/practice/src/progress.ts`), so readers keep what they had.
+
 Cadence has no keys or speech server of its own. Its server is `vite preview` with two additions (`apps/cadence/vite.server.ts`): it forwards the six API routes the engine uses to ReadAloud's web server (`CADENCE_API_URL`, default the deployed app at `http://127.0.0.1:4179`; in the cluster `http://web.readaloud.svc.cluster.local:4173`) and answers 404 for the rest of ReadAloud's API, and it serves the app under `/cadence` as well as at the root. The pages use relative addresses, so one build works at both.
 
 | Address | What it is |
@@ -575,11 +587,20 @@ Requests through Funnel need `READALOUD_ACCESS_TOKEN`, checked by the same gate 
 pnpm cadence                                   # dev server on :5183
 pnpm --filter @readaloud/cadence build
 pnpm --filter @readaloud/cadence preview       # serve the build on :4183
+pnpm --filter @readaloud/cadence test          # update, views and Commands, without a browser
 pnpm test:e2e:cadence                          # builds, serves on :4184, answers every API call itself
 docker build -f apps/cadence/Dockerfile -t readaloud-cadence:dev .
 ```
 
 The AWS target does not deploy Cadence yet.
+
+### ReadAloud on Foldkit
+
+ReadAloud is moving the same way, a piece at a time. The shell is a Foldkit application (`apps/web/src/shell`): it owns the URL and draws the frame around every screen, meaning the sidebar, the phone's tab bar, the theme, the banners, the toast, the keyboard sheet and the keyboard map. Practice runs inside it as a child program (`apps/web/src/practice`), started when `/practice` opens and let go, microphone and all, when it closes.
+
+The screens that are still React draw into empty elements the shell leaves for them, as do the sidebar's list of documents, the player and pull to reload. One React root fills them through portals (`shell/react/islands.tsx`), so they still share one router and one set of providers. Both sides move through one browser history (`shell/history.ts`): React Router's navigator writes to it, and the shell hears every move.
+
+The React stores (settings, the player, toasts, the library) are still where those screens read and write. The shell keeps a copy of the parts it shows (`shell/world.ts`) and changes them only through Commands. `pnpm --filter @readaloud/web test` runs the shell's and Practice's tests without a browser; the e2e suite checks the whole page.
 
 ## Links
 

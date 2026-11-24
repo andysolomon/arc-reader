@@ -1,0 +1,180 @@
+/**
+ * UPDATE and INIT for the shell. Pure: everything it wants done comes back as a Command.
+ */
+import { Option } from "effect";
+import { Update } from "foldkit";
+import { modifyFields } from "foldkit/struct";
+import type { Url } from "foldkit/url";
+import type { MicService } from "@readaloud/practice/mic";
+import type * as PracticeModel from "../practice/model";
+import * as Practice from "../practice/update";
+import {
+  ApplyTheme, ChooseAudioLimit, CycleTheme, FocusLibrarySearch, Load, LoadPractice, LoadVoices, NavigateTo, RefreshLibrary,
+  RefreshShared, ReloadUnnamedVoices, RetryPreparation, RunPlayerAction, SetRailOpen, ShowToast, WatchBooks,
+} from "./commands";
+import { Message, type Flags, type Model, type PlayerAction, type Shortcut } from "./model";
+import { isAuth, isLibrary, isPage, isPractice } from "./routes";
+
+type Return = Update.Return<Model, Message, MicService>;
+
+/** How long a note about saved audio stays up. */
+const AUDIO_NOTICE_MS = 6000;
+
+// What the frame shows --------------------------------------------------------------------------
+
+/** The sidebar, from 640px, unless a document fills the screen or the page is the sign-in. */
+export const showRail = (model: Model) => !model.world.focus && !isAuth(model.pathname) && model.breakpoint !== "sm";
+/** The bar of screens along a phone's foot, on the same terms. */
+export const showTabs = (model: Model) => !model.world.focus && !isAuth(model.pathname) && model.breakpoint === "sm";
+
+/** The toast clears whatever sits at the bottom: the player, and on a phone the bar of screens under it. */
+export const toastOffset = (model: Model) => {
+  const playing = model.world.docId !== null;
+  if (isAuth(model.pathname)) return 24;
+  if (model.breakpoint === "sm") return playing ? 184 : 96;
+  return playing ? 156 : 24;
+};
+
+const pathOf = (url: Url) =>
+  url.pathname + Option.match(url.search, { onNone: () => "", onSome: (search) => `?${search}` }) + Option.match(url.hash, { onNone: () => "", onSome: (hash) => `#${hash}` });
+
+// The Practice screen ---------------------------------------------------------------------------
+
+const toPractice = (message: PracticeModel.Message) => Message.GotPracticeMessage({ message });
+
+const foldPractice = Update.foldChild({
+  update: Practice.update,
+  read: (model: Model) => model.practice,
+  write: (model: Model, practice: PracticeModel.Model) => modifyFields(model, { practice: () => Option.some(practice) }),
+  toParentMessage: toPractice,
+});
+
+/** Arriving at a page: an unknown one goes back to the front door, and Practice starts afresh. */
+function arrive(model: Model, pathname: string): Return {
+  if (!isPage(pathname)) return { model: modifyFields(model, { pathname: () => pathname }), commands: [NavigateTo({ path: "/", replace: true })] };
+  const entering = isPractice(pathname) && !isPractice(model.pathname);
+  const next = modifyFields(model, {
+    pathname: () => pathname,
+    practice: (practice) => (isPractice(pathname) ? practice : Option.none()),
+  });
+  const moved = pathname !== model.pathname;
+  return {
+    model: next,
+    commands: [
+      ...(entering ? [LoadPractice()] : []),
+      // The sidebar lists how far through each document is, which moves while you read.
+      ...(moved && showRail(next) && next.world.railOpen ? [RefreshLibrary()] : []),
+    ],
+  };
+}
+
+// Keys -----------------------------------------------------------------------------------------
+
+const SHORTCUT_ACTIONS: Record<Exclude<Shortcut, "CloseOverlays" | "SearchLibrary">, PlayerAction> = {
+  ToggleShortcuts: "toggleShortcuts",
+  TogglePlayback: "toggle",
+  Previous: "prev",
+  Next: "next",
+  Slower: "slower",
+  Faster: "faster",
+  ToggleFocus: "toggleFocus",
+};
+
+function pressed(model: Model, shortcut: Shortcut): Return {
+  switch (shortcut) {
+    // Esc in the keyboard sheet closes only the sheet.
+    case "CloseOverlays":
+      return { model, commands: [RunPlayerAction({ action: model.world.shortcutsOpen ? "closeShortcuts" : "closeOverlays" })] };
+    case "SearchLibrary":
+      return { model, commands: [...(isLibrary(model.pathname) ? [] : [NavigateTo({ path: "/library", replace: false })]), FocusLibrarySearch()] };
+    default:
+      return { model, commands: [RunPlayerAction({ action: SHORTCUT_ACTIONS[shortcut] })] };
+  }
+}
+
+// UPDATE ----------------------------------------------------------------------------------------
+
+export const update = (model: Model, message: Message): Return =>
+  Message.match<Return>(message, {
+    // The browser
+    RequestedUrl: ({ request }) =>
+      request._tag === "External"
+        ? { model, commands: [Load({ href: request.href })] }
+        // A link to the server that is not a page of the app (a download, an API answer) loads as it always did.
+        : isPage(request.url.pathname)
+          ? { model, commands: [NavigateTo({ path: pathOf(request.url), replace: false })] }
+          : { model, commands: [Load({ href: pathOf(request.url) })] },
+    ChangedUrl: ({ url }) => arrive(model, url.pathname),
+    ChangedBreakpoint: ({ breakpoint }) => {
+      const next = modifyFields(model, { breakpoint: () => breakpoint });
+      return { model: next, commands: !showRail(model) && showRail(next) && next.world.railOpen ? [RefreshLibrary()] : [] };
+    },
+    BecameVisible: () => ({ model, commands: [ReloadUnnamedVoices(), WatchBooks()] }),
+
+    // The stores
+    ChangedWorld: ({ world }) => {
+      const next = modifyFields(model, { world: () => world });
+      return {
+        model: next,
+        commands: [
+          ...(world.theme !== model.world.theme ? [ApplyTheme({ id: world.theme })] : []),
+          ...(world.audioLimit !== model.world.audioLimit ? [ChooseAudioLimit({ limit: world.audioLimit })] : []),
+          ...(world.railOpen && !model.world.railOpen && showRail(next) ? [RefreshLibrary()] : []),
+        ],
+      };
+    },
+    ChangedLibraryElsewhere: () => ({ model, commands: [RefreshShared()] }),
+    ChangedSavedAudio: () => ({ model, commands: [RefreshLibrary()] }),
+    HeardAudioNotice: ({ message }) => ({ model, commands: [ShowToast({ message, ms: AUDIO_NOTICE_MS })] }),
+
+    // The user
+    ClickedCycleTheme: () => ({ model, commands: [CycleTheme({ current: model.world.theme })] }),
+    ClickedToggleRail: () => ({ model, commands: [SetRailOpen({ open: !model.world.railOpen })] }),
+    ClickedAccount: () => ({ model, commands: [NavigateTo({ path: "/auth", replace: false })] }),
+    ClickedRetryPreparation: () => ({ model, commands: [RetryPreparation()] }),
+    ClickedPlayerAction: ({ action }) => ({ model, commands: [RunPlayerAction({ action })] }),
+    DismissedShortcuts: () => ({ model, commands: [RunPlayerAction({ action: "closeShortcuts" })] }),
+    PressedShortcut: ({ shortcut }) => pressed(model, shortcut),
+
+    // Commands
+    CompletedNavigate: () => ({ model }),
+    CompletedLoad: () => ({ model }),
+    CompletedPlayerAction: () => ({ model }),
+    CompletedRetryPreparation: ({ docId }) => ({ model, commands: docId === null ? [] : [NavigateTo({ path: `/read/${docId}`, replace: false })] }),
+    CompletedChangeSettings: () => ({ model }),
+    CompletedApplyTheme: () => ({ model }),
+    CompletedFocusSearch: () => ({ model }),
+    CompletedShowToast: () => ({ model }),
+    CompletedRefresh: () => ({ model }),
+    CompletedChooseAudioLimit: () => ({ model }),
+    // Practice may have been left, or already started, by the time its progress is read.
+    LoadedPractice: ({ flags }) =>
+      isPractice(model.pathname) && Option.isNone(model.practice)
+        ? Update.foldChildInit(Practice.init(flags), {
+          toParentModel: (practice: PracticeModel.Model) => modifyFields(model, { practice: () => Option.some(practice) }),
+          toParentMessage: toPractice,
+        })
+        : { model },
+
+    // Mounts
+    MountedIsland: () => ({ model }),
+    CompletedHoldShortcuts: () => ({ model }),
+
+    // The Practice screen
+    GotPracticeMessage: ({ message }) => foldPractice(model, message),
+  });
+
+// INIT ------------------------------------------------------------------------------------------
+
+export function init(flags: Flags, url: Url): Return {
+  const model: Model = { pathname: "", breakpoint: flags.breakpoint, world: flags.world, practice: Option.none() };
+  const arrived = arrive(model, url.pathname);
+  const commands = [
+    ApplyTheme({ id: flags.world.theme }),
+    LoadVoices(),
+    WatchBooks(),
+    ChooseAudioLimit({ limit: flags.world.audioLimit }),
+    ...(arrived.commands ?? []),
+  ];
+  return { model: arrived.model, commands: commands.some((command) => command.name === "RefreshLibrary") ? commands : [RefreshLibrary(), ...commands] };
+}
