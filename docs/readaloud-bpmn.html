@@ -294,7 +294,7 @@ const DIAGRAMS = {
     pools: [
       { id: "P_app", n: "ReadAloud web app (browser PWA)", x: 0, y: 0, w: 3030, lanes: [
         { id: "L_user", n: "Listener", h: 150, d: "The person using the app: pastes, shares, presses play, picks voices." },
-        { id: "L_ui", n: "Screens", h: 170, d: "React Router routes: Compose (/), ReadNew (/read/new, the share target) and Reader (/read/:id).", code: [SRC + "App.tsx#return () => { stopCovers( … return ("] },
+        { id: "L_ui", n: "Screens", h: 170, d: "Routes React still draws inside the Foldkit shell: Compose (/), ReadNew (/read/new, the share target) and Reader (/read/:id).", code: [SRC + "shell/react/islands.tsx#<Routes>"] },
         { id: "L_player", n: "Player · usePlayer + PlaybackEngine", h: 430, d: "The Zustand player store (state/player.ts) wraps one PlaybackEngine instance (engine/engine.ts), which owns segmentation, passage planning, audio elements, the clock and prefetch.", code: [SRC + "state/player.ts#clearOffline: () => void", SRC + "engine/engine.ts#*   each clip carries its"] },
       ], d: "Single-page app; state in Zustand stores, persistence in IndexedDB (idb) and localStorage, offline via a Workbox service worker." , code: [SRC + "main.tsx", "apps/web/vite.config.ts#tailnetUrl("] },
       { id: "X_server", bb: true, n: "App server (Vite) — /api/fetch page fetch · /api/vs /api/phonon /api/oa /api/fish speech proxy · /api/llm explanations & summaries · /api/library/sync · /api/books chapter imports · /api/preparations jobs", x: 0, y: 890, w: 3030, h: 70,
@@ -947,7 +947,7 @@ const DIAGRAMS = {
       { id: "P_dev", n: "Browser · lib/db.ts + lib/librarySync.ts", x: 0, y: 0, w: 1580, lanes: [
         { id: "L_store", n: "Library storage", h: 170, d: "IndexedDB readaloud v2: docs, positions, audio, plus the outbox and meta stores added for sync.", code: [SRC + "lib/db.ts#dbp = openDB"] },
         { id: "L_sync", n: "Sync loop", h: 200, d: "startLibrarySync runs syncLibrary on every trigger; only one run is in flight at a time.", code: [SRC + "lib/librarySync.ts#export function startLibrarySync(", SRC + "lib/librarySync.ts#export function syncLibrary("] },
-      ], d: "One shared library across devices, synced through the app server.", code: [SRC + "App.tsx#const stopSync"] },
+      ], d: "One shared library across devices, synced through the app server.", code: [SRC + "shell/subscriptions.ts#librarySync:"] },
       { id: "P_lsrv", n: "App server · LibraryService (/api/library/sync)", x: 0, y: 470, w: 1150, h: 170, lanes: [], d: "A plugin of the Vite server. Requests are handled one at a time.", code: ["apps/web/vite.library.ts#private queue"] },
       { id: "X_prepS", bb: true, n: "PreparationService — GET /api/preparations · PUT …/audio/:i", x: 1190, y: 470, w: 390, h: 80, d: "The shared catalogue of prepared readings (see Prepare whole reading).", code: ["apps/web/vite.prepare.ts#async list(", "apps/web/vite.prepare.ts#async publish("] },
     ],
