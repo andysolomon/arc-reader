@@ -15,7 +15,6 @@ import { PullToRefresh } from "../../components/PullToRefresh";
 import { SidebarLibrary } from "../../components/SidebarLibrary";
 import { useHistoryTrail } from "../../hooks/useBack";
 import { ClipboardImportContext, useClipboardImportController } from "../../hooks/useClipboardImport";
-import { AuthPage } from "../../routes/Auth";
 import { Compose } from "../../routes/Compose";
 import { LibraryPage } from "../../routes/Library";
 import { LinuxPage } from "../../routes/Linux";
@@ -39,7 +38,7 @@ function Home() {
   return phone ? <LibraryPage /> : <Compose />;
 }
 
-/** The screens still drawn by React. Practice is the shell's own; an unknown page is sent home by the shell. */
+/** The screens still drawn by React. Practice and sign-in are the shell's own; an unknown page is sent home by the shell. */
 function Pages() {
   return (
     <Routes>
@@ -53,7 +52,6 @@ function Pages() {
       <Route path="/voices" element={<VoicesPage />} />
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/linux" element={<LinuxPage />} />
-      <Route path="/auth" element={<AuthPage />} />
       <Route path="*" element={null} />
     </Routes>
   );

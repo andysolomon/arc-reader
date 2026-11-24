@@ -9,11 +9,12 @@ import { Mount } from "foldkit";
 import type { Document, Html, HtmlBuilder } from "foldkit/html";
 import { AudioLines, BookOpenCheck, Library, Link2, Mic, Moon, PanelLeft, SlidersHorizontal, SquarePen, Sun, WifiOff, X, type IconNode } from "lucide";
 import { SHORTCUTS } from "../data/shortcuts";
+import { view as authView } from "../auth/view";
 import { view as practiceView } from "../practice/view/practice";
 import { cn, holdFocus, icon, iconButton } from "../view/kit";
 import { lend, type Slot } from "./islands";
 import { Message, type Model, type PlayerAction } from "./model";
-import { COMPOSE, LIBRARY, RAIL_WIDTH, SCREENS, isCurrent, isPractice, type IconName, type Screen } from "./routes";
+import { COMPOSE, LIBRARY, RAIL_WIDTH, SCREENS, isAuth, isCurrent, isPractice, type IconName, type Screen } from "./routes";
 import { showRail, showTabs, toastOffset } from "./update";
 
 type H = HtmlBuilder<Message>;
@@ -253,9 +254,14 @@ const shortcutsDialog = (h: H): Html =>
 
 // The page -------------------------------------------------------------------------------------
 
-/** The screen itself: Practice is drawn here; every other screen is still React's. */
-const page = (model: Model, h: H): Html =>
-  isPractice(model.pathname)
+/** The screen itself: Practice and sign-in are drawn here; every other screen is still React's. */
+const page = (model: Model, h: H): Html => {
+  if (isAuth(model.pathname) && Option.isSome(model.auth)) {
+    return h.keyed("div")("auth", [h.Class("contents")], [
+      h.submodel({ slotId: "auth", model: model.auth.value, view: authView, toParentMessage: (message) => Message.GotAuthMessage({ message }) }),
+    ]);
+  }
+  return isPractice(model.pathname)
     ? Option.match(model.practice, {
       // Its saved progress is read first, which takes no time worth showing.
       onNone: () => h.keyed("div")("practice-loading", [h.Class("min-h-0 flex-1")], []),
@@ -264,6 +270,7 @@ const page = (model: Model, h: H): Html =>
       ]),
     })
     : island(h, "page");
+};
 
 const frame = (model: Model, h: H): Html => {
   const { world } = model;

@@ -11,6 +11,7 @@ import { Schema } from "effect";
 import { defineMessageUnion } from "foldkit/message";
 import { UrlRequest } from "foldkit/navigation";
 import { Url } from "foldkit/url";
+import * as Auth from "../auth/model";
 import * as Practice from "../practice/model";
 
 export const Breakpoint = Schema.Literals(["sm", "md", "lg"]);
@@ -29,6 +30,8 @@ export const World = Schema.Struct({
   email: Schema.NullOr(Schema.String),
   /** Reading with the browser's own voice, by choice. */
   localVoice: Schema.Boolean,
+  /** The app's own server handles sign-in (the browser app, not the iOS app's bundled files). */
+  builtInProxy: Schema.Boolean,
   /** A speech server is set up, at build time or in Settings. */
   speechApi: Schema.Boolean,
   /** How much downloaded audio this device keeps, as chosen in Settings → Storage. */
@@ -70,6 +73,8 @@ export const Model = Schema.Struct({
   world: World,
   /** The Practice screen, while it is open. Leaving it lets go of everything it holds, the microphone too. */
   practice: Schema.Option(Practice.Model),
+  /** The sign-in screen, while it is open. */
+  auth: Schema.Option(Auth.Model),
 });
 export type Model = typeof Model.Type;
 
@@ -117,5 +122,6 @@ export const Message = defineMessageUnion({
 
   // The Practice screen
   GotPracticeMessage: { message: Practice.Message },
+  GotAuthMessage: { message: Auth.Message },
 });
 export type Message = typeof Message.Type;
