@@ -26,6 +26,36 @@ describe("shelfPreparation", () => {
     expect(tally.complete).toBe(0);
   });
 
+  it("tells chapters only being copied onto the device apart from ones still being made", () => {
+    const [tally] = shelfPreparation([
+      { id: "made", duration: 100, prepared: [{ ...bella, fraction: 1 }] },
+      { id: "downloading", duration: 100, prepared: [{ ...bella, fraction: 0.4 }] },
+      { id: "new", duration: 100, prepared: [] },
+    ], [job("made", 0, 10), { ...job("downloading", 10, 10), status: "saving" }, job("new", 2, 10)]);
+    expect(tally.busy).toBe(3);
+    expect(tally.saving).toBe(2);
+  });
+
+  it("measures what is stored on this device apart from what is made", () => {
+    const [tally] = shelfPreparation([
+      { id: "made", duration: 100, prepared: [{ ...bella, fraction: 1 }] },
+      { id: "downloading", duration: 100, prepared: [{ ...bella, fraction: 0.2 }] },
+      { id: "waiting", duration: 200, prepared: [] },
+    ], [{ ...job("downloading", 10, 10), status: "saving", step: { done: 6, total: 10 } }, { ...job("waiting", 10, 10), status: "saving" }]);
+    expect(tally.fraction).toBe(1);
+    // made: 100 of 400; downloading: 6 of 10 passages stored, ahead of the library's last read; waiting: nothing yet
+    expect(tally.saved).toBeCloseTo((100 + 60) / 400);
+  });
+
+  it("does not count audio only the server has as stored on this device", () => {
+    const [tally] = shelfPreparation([
+      { id: "here", duration: 100, prepared: [{ ...bella, fraction: 1, stored: 1 }] },
+      { id: "server", duration: 100, prepared: [{ ...bella, fraction: 1, stored: 0.25 }] },
+    ], [{ ...job("server", 10, 10), status: "saving" }]);
+    expect(tally.fraction).toBe(1);
+    expect(tally.saved).toBeCloseTo((1 + 0.25) / 2);
+  });
+
   it("ignores queue entries for other documents and keeps voices apart", () => {
     const voices = shelfPreparation([
       { id: "one", duration: 100, prepared: [{ ...bella, fraction: 1 }, { voiceId: "jasper", name: "Jasper", engine: "voicestudio", fraction: 0.5 }] },

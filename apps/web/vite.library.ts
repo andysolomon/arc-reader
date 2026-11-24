@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { writePrivate } from "./vite.files";
 import type { Connect, Plugin } from "vite";
 import type { DocRecord, PositionRecord } from "./src/lib/db";
 import { MAX_LINK_TEXT, MAX_LINK_URL, MAX_LINKS } from "./src/lib/links";
@@ -41,12 +41,6 @@ const validLinks = (value: unknown) => Array.isArray(value) && value.length <= M
   && value.every((link) => object(link) && typeof link.url === "string" && /^https?:\/\//i.test(link.url)
     && link.url.length <= MAX_LINK_URL && typeof link.text === "string" && link.text.length <= MAX_LINK_TEXT);
 
-/** The client reads the shape back through parseDiagram; here only its size and envelope are held. */
-const validDiagram = (value: unknown) => value === undefined || (object(value)
-  && typeof value.source === "string" && value.source.length <= 100
-  && typeof value.model === "string" && value.model.length <= 200
-  && number(value.version) && number(value.createdAt) && object(value.spec) && JSON.stringify(value.spec).length <= 20_000);
-
 function validDoc(value: unknown): value is DocRecord {
   if (!object(value)) return false;
   return id(value.id) && typeof value.title === "string" && value.title.length <= 10000
@@ -69,7 +63,6 @@ function validDoc(value: unknown): value is DocRecord {
       && value.summary.source.length <= 100 && typeof value.summary.text === "string" && value.summary.text.length <= 100_000
       && typeof value.summary.model === "string" && value.summary.model.length <= 200
       && number(value.summary.version) && number(value.summary.createdAt)))
-    && validDiagram(value.diagram)
     && (value.transcript === undefined || (object(value.transcript) && number(value.transcript.seconds) && number(value.transcript.at)))
     && (value.favoritedAt === undefined || number(value.favoritedAt))
     && validMeta(value.meta) && validBook(value.book) && validCategory(value.category) && validPremium(value.premium);
@@ -94,9 +87,19 @@ function changesFrom(raw: unknown): LibraryChange[] {
   return raw.changes as LibraryChange[];
 }
 
+/** What a commit did to the documents, for whatever keeps something per document (covers). */
+export interface LibraryChanges {
+  /** Documents the library did not have before */
+  added: DocRecord[];
+  /** Documents whose title or text is no longer what it was */
+  changed: DocRecord[];
+  deleted: string[];
+}
+
 /** A single server owns the library. Each request is serialized and committed atomically before acknowledgment. */
 export class LibraryService {
   private queue: Promise<unknown> = Promise.resolve();
+  private listeners = new Set<(changes: LibraryChanges) => void>();
   /** The parsed library, kept while the file on disk is the one it was read from. */
   private cache?: { mtimeMs: number; size: number; snapshot: LibrarySnapshot };
   constructor(private directory: string) {}
@@ -138,6 +141,12 @@ export class LibraryService {
       }
       return { docs, missing };
     });
+  }
+
+  /** Told after each commit that added, rewrote or deleted a document. Returns how to stop. */
+  subscribe(listener: (changes: LibraryChanges) => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
   }
 
   /** Every document, as stored now. */
@@ -184,8 +193,11 @@ export class LibraryService {
       const docs = new Map(snapshot.docs.map((doc) => [doc.id, doc]));
       const positions = new Map(snapshot.positions.map((pos) => [pos.docId, pos]));
       const deleted = new Set(snapshot.deleted);
+      const before = new Map(docs);
+      const removed = new Set<string>();
       for (const change of changes) {
         if (change.kind === "delete") {
+          if (docs.has(change.docId)) removed.add(change.docId);
           deleted.add(change.docId);
           docs.delete(change.docId);
           positions.delete(change.docId);
@@ -204,11 +216,16 @@ export class LibraryService {
         positions.set(rec.docId, !current || rec.updatedAt >= current.updatedAt ? mergeReads(rec, current) : mergeReads(current, rec));
       }
       const next = { docs: [...docs.values()], positions: [...positions.values()], deleted: [...deleted] };
-      const temporary = `${this.file}.${randomUUID()}.tmp`;
-      await writeFile(temporary, JSON.stringify(next), { mode: 0o600 });
-      await rename(temporary, this.file);
+      await writePrivate(this.file, JSON.stringify(next));
       const info = await stat(this.file);
       this.cache = { mtimeMs: info.mtimeMs, size: info.size, snapshot: next };
+      const added = next.docs.filter((doc) => !before.has(doc.id));
+      const changed = next.docs.filter((doc) => { const was = before.get(doc.id); return !!was && (was.text !== doc.text || was.title !== doc.title); });
+      if (added.length || changed.length || removed.size) {
+        const told: LibraryChanges = { added, changed, deleted: [...removed] };
+        // The library is saved; a listener that throws must not make the phone send it all again.
+        for (const listener of this.listeners) { try { listener(told); } catch (error) { console.error("A library listener failed:", error); } }
+      }
       return next;
     });
   }

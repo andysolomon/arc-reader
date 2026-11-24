@@ -2,7 +2,6 @@ import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import { readsOf, type LibraryChange, type PendingChange } from "./libraryProtocol";
 import { uid } from "./hash";
 import type { DocLink } from "./links";
-import type { SavedDiagram } from "./articleDiagram";
 import { deviceStorage } from "./storage";
 import { audioLimitFor, DEFAULT_AUDIO_LIMIT, type AudioLimitChoice } from "./audioLimit";
 
@@ -15,11 +14,8 @@ export interface DocMeta {
   author?: string;
   /** As published: a YYYY-MM-DD date when the page gave one */
   published?: string;
-  /** Publication or site name */
   site?: string;
-  /** The page's own description */
   description?: string;
-  /** Your research notes */
   notes?: string;
 }
 
@@ -69,8 +65,6 @@ export interface DocRecord {
   patois?: { sourceText: string; text: string; version: number };
   /** LLM summary of `text`; `source` fingerprints the text it was made from. */
   summary?: { source: string; text: string; model: string; version: number; createdAt: number };
-  /** A diagram of `text` a model laid out (see articleDiagram.ts); `source` fingerprints that text. */
-  diagram?: SavedDiagram;
   /** Spoken explanations keyed by code content, shared across voices and devices. */
   codeSummaries?: Record<string, string>;
   /** Cached descriptions keyed by visual source, alt text, and caption. */
@@ -330,6 +324,8 @@ export const audioCache = {
   get: async (key: string) => (await db()).get("audio", key),
   /** Read coverage without loading audio blobs into memory. */
   keys: async () => (await db()).getAllKeys("audio"),
+  /** Whether a clip is saved, without loading its audio. */
+  has: async (key: string) => (await (await db()).getKey("audio", key)) !== undefined,
   subscribe(listener: () => void) {
     audioListeners.add(listener);
     return () => { audioListeners.delete(listener); };
@@ -385,7 +381,6 @@ export const audioCache = {
     stored = null;
     notifyAudio();
   },
-  /** Each saved clip's size by key. */
   async sizes(): Promise<Map<string, number>> {
     const sizes = new Map<string, number>();
     for (let cur = await (await db()).transaction("audio").store.openCursor(); cur; cur = await cur.continue()) sizes.set(cur.key, sizeOf(cur.value));

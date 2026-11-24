@@ -27,21 +27,18 @@ export interface Settings {
   linkToasts: boolean;
   /** TTS engine id from the speech server, or "local" for the browser voice */
   engine: EngineId;
-  /** Phase 4: derive word timings from the server's transcription endpoint (extra request per passage) */
+  /** Derive word timings from the server's transcription endpoint (extra request per passage) */
   wordTimings: boolean;
   /** OpenAI reading model: the steady model, or the cheaper standard one */
   openaiModel: string;
-  /** LLM that writes article summaries */
   summaryModel: SummaryModel;
-  /** Show the summary panel above the text in the Reader */
   showSummary: boolean;
-  /** Show the diagram panel above the text in the Reader */
-  showDiagram: boolean;
+  /** Show each article's cover and its sections' covers, and ask for them when a document is opened */
+  showCovers: boolean;
   fontSize: number;
   wide: boolean;
   railOpen: boolean;
   libView: "list" | "grid";
-  /** Library order: newest added first, or by listening time */
   libSort: LibrarySort;
   apiKey: string;
   email: string | null;
@@ -116,7 +113,7 @@ export const useSettings = create<Settings & Actions>()(
       openaiModel: OPENAI_MODEL,
       summaryModel: DEFAULT_SUMMARY_MODEL,
       showSummary: false,
-      showDiagram: false,
+      showCovers: true,
       fontSize: 19,
       wide: false,
       railOpen: typeof window === "undefined" ? true : window.innerWidth > 1024,

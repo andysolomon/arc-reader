@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { motion } from "framer-motion";
-import { ArrowRight, BookOpen, ChevronLeft, Library, Link2, Maximize2, Minimize2, Sparkles, Star, Headphones, Code2, Check, ImageIcon, Workflow, X } from "lucide-react";
-import { IconButton, SentenceText, Sheet, Segmented, ThemeIcon, cn } from "@readaloud/ui";
+import { ArrowRight, BookOpen, ChevronLeft, Images, Library, Link2, Maximize2, Minimize2, Sparkles, Star, Headphones, Code2, Check, ImageIcon, X } from "lucide-react";
+import { IconButton, ImageViewer, SentenceText, Sheet, Segmented, ThemeIcon, cn, type ViewerItem } from "@readaloud/ui";
 import { getTheme } from "@readaloud/tokens";
 import { docs } from "../lib/db";
 import { syncLibrary } from "../lib/librarySync";
@@ -18,17 +18,20 @@ import { hasSummary, summaryModelLabel } from "../lib/summary";
 import { useLlm } from "../state/llm";
 import { useSummaries } from "../state/summaries";
 import { ArticleSummary } from "../components/ArticleSummary";
-import { ArticleDiagram } from "../components/ArticleDiagram";
-import { hasDiagram } from "../lib/articleDiagram";
-import { useDiagrams } from "../state/diagrams";
 import { DocumentDetails } from "../components/DocumentDetails";
 import { DocumentLinks } from "../components/DocumentLinks";
 import { VideoTranscript } from "../components/VideoTranscript";
 import { docLinks, linksRead } from "../state/links";
-import { BookOffer, ChapterNav, MissingChapters, chapterLabel, useOpenChapter } from "../components/BookChapters";
+import { BookOffer, ChapterNav, MissingChapters, chapterLabel, useChapters } from "../components/BookChapters";
 import { neighbours } from "../state/books";
 import { useLibrary } from "../state/library";
 import { useFavorites } from "../state/favorites";
+import { Cover } from "../components/Cover";
+import { coverPending, useCovers, useDocCovers } from "../state/covers";
+import { coverPlaces } from "../lib/covers";
+import type { CoverEntry } from "../lib/coverProtocol";
+import { summarySource } from "../lib/summary";
+import { catalogue } from "../lib/postTitle";
 
 export function Reader() {
   const { id } = useParams();
@@ -51,7 +54,7 @@ export function Reader() {
   const setShortcuts = usePlayer((s) => s.setShortcutsOpen);
   const record = usePlayer((s) => s.record);
   const readingSummary = usePlayer((s) => s.summary);
-  const { fontSize, wide, highlightStyle, showSummary, showDiagram, set } = useSettings();
+  const { fontSize, wide, highlightStyle, showSummary, showCovers, set } = useSettings();
   const theme = getTheme(useThemeId());
   const cycleTheme = useCycleTheme();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -62,7 +65,7 @@ export function Reader() {
   const read = usePlayer(linksRead);
   const [linksOpen, setLinksOpen] = useState(false);
   const library = useLibrary((s) => s.items);
-  const openChapter = useOpenChapter();
+  const chapters = useChapters();
 
   // Pull the shared library first so deep links also work on a new device.
   useEffect(() => {
@@ -100,13 +103,6 @@ export function Reader() {
     if (!showSummary && summaryRecord && !hasSummary(summaryRecord)) void useSummaries.getState().request(summaryRecord);
     set("showSummary", !showSummary);
   };
-  // A saved diagram stays visible without a key, like a summary.
-  const diagramRecord = ready && record?.id === id && (llmReady || hasDiagram(record)) ? record : null;
-  const drawing = useDiagrams((s) => !!(id && s.pending[id]));
-  const toggleDiagram = () => {
-    if (!showDiagram && diagramRecord && !hasDiagram(diagramRecord)) void useDiagrams.getState().request(diagramRecord);
-    set("showDiagram", !showDiagram);
-  };
   const detailsRecord = ready && record?.id === id ? record : null;
   const favorited = !!detailsRecord?.favoritedAt;
   const toggleFavorite = () => {
@@ -114,6 +110,46 @@ export function Reader() {
     void useFavorites.getState().toggle(detailsRecord);
     toast(favorited ? "Removed from favorites" : "Added to favorites · estimating a premium read");
   };
+  // Covers belong to the article as written: not to its summary, and not to the page stripped down for focus.
+  const coverRecord = showCovers && detailsRecord && !readingSummary ? detailsRecord : null;
+  const coverVersion = useMemo(() => coverRecord ? summarySource(coverRecord.text) : "", [coverRecord?.text]);
+  const covers = useDocCovers(coverRecord?.id, coverVersion, !!coverRecord);
+  const redraw = () => { if (coverRecord) void useCovers.getState().ensure(coverRecord.id, true).catch(() => toast("The covers couldn't be asked for. Try again when you're connected.")); };
+  const coversShown = coverRecord && covers?.docId === coverRecord.id ? covers : undefined;
+  const articleCover = coversShown && !focus ? coversShown.covers.find((cover) => cover.kind === "article" && cover.status !== "blocked") : undefined;
+  // What a cover says above and below its title: the site and byline for the article, the article and the enclosing section for a section.
+  const coverWords = (cover: CoverEntry) => cover.kind === "article"
+    ? { eyebrow: coverRecord!.meta?.site || coverRecord!.domain, foot: [catalogue(coverRecord!).author, coverRecord!.meta?.published].filter(Boolean).join(" · ") || undefined }
+    : { eyebrow: catalogue(coverRecord!).title, foot: cover.path.length > 1 ? cover.path[cover.path.length - 2] : undefined };
+  // Every cover whose art is in, article first and then the sections in reading order: the gallery, and what the viewer steps through.
+  const drawn = useMemo(() => coversShown?.covers.filter((cover) => cover.status === "ready" && cover.url) ?? [], [coversShown]);
+  const stillDrawing = coversShown?.covers.filter(coverPending).length ?? 0;
+  // Held by key, so a cover that arrives while one is open never changes which one is shown.
+  const [viewing, setViewing] = useState<string | null>(null);
+  useEffect(() => setViewing(null), [id]);
+  const viewingIndex = drawn.findIndex((cover) => cover.key === viewing);
+  const viewingAt = viewing === "grid" ? "grid" : viewingIndex >= 0 ? viewingIndex : null;
+  const viewerItems = useMemo<ViewerItem[]>(() => drawn.map((cover) => {
+    const words = coverWords(cover);
+    return {
+      key: cover.key,
+      title: cover.kind === "article" ? cover.heading : cover.path.join(" › "),
+      caption: cover.alt,
+      // 4:5, as large as the screen allows.
+      view: <Cover cover={cover} {...words} style={{ width: "min(100cqw, 80cqh)" }} />,
+      thumb: <Cover cover={cover} {...words} />,
+    };
+  }), [drawn]);
+  const sectionCovers = useMemo(() => {
+    const inserts = new Map<number, ReactNode>();
+    if (!coversShown || !ready || focus) return inserts;
+    const sections = coversShown.covers.filter((cover) => cover.kind === "section" && cover.status !== "blocked");
+    for (const [paragraph, key] of coverPlaces(doc.paragraphs, sections, coversShown.headings)) {
+      const cover = sections.find((section) => section.key === key)!;
+      inserts.set(paragraph, <Cover cover={cover} {...coverWords(cover)} onRetry={redraw} onOpen={() => setViewing(cover.key)} className="max-w-[18rem] font-sans" />);
+    }
+    return inserts;
+  }, [coversShown, doc, ready, focus]);
   const hasLinks = !!ready && links.length > 0;
   const showLinks = hasLinks && linksOpen && !focus;
   const chapter = detailsRecord?.book && !readingSummary ? detailsRecord : null;
@@ -175,9 +211,9 @@ export function Reader() {
               <Sparkles size={20} strokeWidth={1.5} className={summarizing ? "animate-pulse" : undefined} />
             </IconButton>
           )}
-          {diagramRecord && !readingSummary && (
-            <IconButton label={showDiagram ? "Hide diagram" : "Draw a diagram"} active={showDiagram} aria-busy={drawing || undefined} onClick={toggleDiagram}>
-              <Workflow size={20} strokeWidth={1.5} className={drawing ? "animate-pulse" : undefined} />
+          {bp !== "sm" && drawn.length > 0 && (
+            <IconButton label="Cover gallery" title="Cover gallery" onClick={() => setViewing("grid")}>
+              <Images size={20} strokeWidth={1.5} />
             </IconButton>
           )}
           {bp === "sm" ? (
@@ -210,7 +246,7 @@ export function Reader() {
               </button>
             )}
             {ended && next && (
-              <button type="button" onClick={() => openChapter(next)} className="ml-auto inline-flex min-w-0 items-center gap-1.5 border-0 bg-transparent p-0 font-medium text-accent hover:text-fg">
+              <button type="button" onClick={() => chapters.listen(next)} className="ml-auto inline-flex min-w-0 items-center gap-1.5 border-0 bg-transparent p-0 font-medium text-accent hover:text-fg">
                 <span className="truncate">Next: {next.rec.title}</span>
                 <ArrowRight size={13} strokeWidth={1.5} className="shrink-0" aria-hidden />
               </button>
@@ -243,6 +279,17 @@ export function Reader() {
         <motion.div layoutId="doc-surface" className="mx-auto" style={{ maxWidth: `${wide ? 72 : 62}ch` }}>
           {detailsRecord && !focus && !readingSummary && <BookOffer record={detailsRecord} />}
           {detailsRecord && !focus && !readingSummary && <VideoTranscript record={detailsRecord} />}
+          {articleCover && (
+            <div className="mb-9">
+              <Cover cover={articleCover} {...coverWords(articleCover)} onRetry={redraw} onOpen={() => setViewing(articleCover.key)} className="max-w-[21rem]" />
+              {drawn.length > 1 && (
+                <button type="button" onClick={() => setViewing("grid")} className="mx-auto mt-3 flex items-center gap-1.5 rounded-pill border-0 bg-transparent px-3 py-1.5 font-sans text-[12px] text-fg2 hover:bg-bg3 hover:text-fg">
+                  <Images size={14} strokeWidth={1.5} aria-hidden />
+                  All {drawn.length} covers
+                </button>
+              )}
+            </div>
+          )}
           {ready && !focus && (
             <div className="mb-10 border-b border-line pb-7">
               <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-[10px] font-medium uppercase tracking-[0.16em] text-fg2">
@@ -273,7 +320,6 @@ export function Reader() {
             />
           )}
           {summaryRecord && showSummary && !readingSummary && <ArticleSummary record={summaryRecord} />}
-          {diagramRecord && showDiagram && !readingSummary && <ArticleDiagram record={diagramRecord} />}
           {ready ? (
             <SentenceText
               paragraphs={doc.paragraphs}
@@ -285,6 +331,7 @@ export function Reader() {
               wide={wide}
               onSeek={seek}
               scrollRef={scrollRef}
+              inserts={sectionCovers}
             />
           ) : missing ? null : (
             <div className="flex flex-col gap-3 font-serif" style={{ fontSize }} aria-busy="true" aria-label="Loading document">
@@ -317,6 +364,13 @@ export function Reader() {
         </aside>
       )}
       </div>
+      <ImageViewer
+        items={viewerItems}
+        at={viewingAt}
+        onChange={(at) => setViewing(typeof at === "number" ? drawn[at]?.key ?? null : at)}
+        label={coverRecord ? `Covers · ${catalogue(coverRecord).title}` : "Covers"}
+        note={stillDrawing ? `${stillDrawing} still being drawn` : undefined}
+      />
       <Sheet open={showLinks && bp === "sm"} onClose={() => setLinksOpen(false)} title="Links">
         <DocumentLinks links={links} read={read} />
       </Sheet>

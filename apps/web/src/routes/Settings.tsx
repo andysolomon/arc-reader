@@ -11,7 +11,7 @@ import { toast } from "../state/toast";
 import { ApiUsage } from "../components/ApiUsage";
 import { StorageSettings } from "../components/StorageSettings";
 import { ShortcutsGrid } from "../components/ShortcutsDialog";
-import { studioJson, jsonBody } from "../lib/studio";
+import { STUDIO_TIMEOUT, studioJson, jsonBody } from "../lib/studio";
 import { DEFAULT_ENGINE, OPENAI_STANDARD_MODEL, OPENAI_STEADY_MODEL, hasApi, hasOpenAI } from "../engine/providers";
 import { writeClipboardText } from "../lib/clipboard";
 import { isBundledApp } from "../lib/native";
@@ -149,6 +149,9 @@ export function SettingsPage() {
             <RowItem label="Auto-play on share" hint="When text arrives from the share sheet, open the Reader already playing.">
               <Switch checked={s.autoplayShare} onChange={(v) => s.set("autoplayShare", v)} label="Auto-play on share" />
             </RowItem>
+            <RowItem label="Covers" hint="Every article gets a cover, and each section under a heading gets its own, drawn in the background after you add it. Turn this off to read without them; covers for new articles are still drawn.">
+              <Switch checked={s.showCovers} onChange={(v) => s.set("showCovers", v)} label="Covers" />
+            </RowItem>
             <RowItem label="Show links as they are read" hint="When a linked word or phrase has been read, its link appears for a few seconds. Every link is also listed under Links in the Reader.">
               <Switch checked={s.linkToasts} onChange={(v) => s.set("linkToasts", v)} label="Show links as they are read" />
             </RowItem>
@@ -274,7 +277,7 @@ export function SettingsPage() {
                     <Chip key={e.id} size="sm" selected={activeEngine === e.id} disabled={engineBusy} onClick={() => {
                       if (activeEngine === e.id) return;
                       setEngineBusy(true);
-                      void studioJson("/engines/select", jsonBody({ family: "tts", backend_id: e.id }))
+                      void studioJson("/engines/select", { ...jsonBody({ family: "tts", backend_id: e.id }), timeoutMs: STUDIO_TIMEOUT.work })
                         .then(() => useVoices.getState().load())
                         .catch((error: Error) => toast(error.message))
                         .finally(() => setEngineBusy(false));

@@ -1,4 +1,5 @@
 import { configurePractice } from "@readaloud/practice/host";
+import { request } from "@readaloud/practice/request";
 
 /** Phonon's Easton, ReadAloud's default voice: quick to answer and clear at a learner's pace. */
 const VOICE = "Easton";
@@ -13,11 +14,13 @@ export function configureHost(api: string): void {
     api,
     synthesize: (text, signal) => ({
       lang: "en-US",
-      clip: fetch(`${api}/phonon/v1/audio/speech`, {
+      clip: request(`${api}/phonon/v1/audio/speech`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "audio/mpeg, audio/*" },
         body: JSON.stringify({ model: MODEL, input: text, voice: VOICE, response_format: "mp3", speed: 1 }),
         signal,
+        // A piece is about 20 s of speech, which Phonon makes in a few seconds.
+        timeoutMs: 60_000,
       }).then(async (response) => {
         const audio = response.ok ? await response.blob() : null;
         // No usable clip: the browser's own voice says it instead.

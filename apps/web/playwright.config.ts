@@ -74,12 +74,17 @@ export default defineConfig({
         VITE_DEFAULT_ENGINE: "kittentts",
         // The stub answers instantly, so preparation need not wait long after a live request.
         PREPARATION_YIELD_MS: "500",
+        // Background preparation gives way when the host's CPU is oversubscribed (vite.host-pressure.ts).
+        // A busy CI runner or a laptop running other suites would hold it, so tests read no pressure.
+        PREPARATION_PRESSURE_FILE: "/nonexistent",
         VOICESTUDIO_URL: LIVE ? process.env.VOICESTUDIO_URL || localEnv.VOICESTUDIO_URL || "http://127.0.0.1:3900" : `http://127.0.0.1:${voicePort}`,
         VOICESTUDIO_API_KEY: LIVE ? process.env.VOICESTUDIO_API_KEY || localEnv.VOICESTUDIO_API_KEY || "" : "test-key",
         VOICESTUDIO_NAME: "Mac",
         // Stub workflows exercise one machine unless a test explicitly adds a second.
         VOICESTUDIO_SECONDARY_URL: LIVE ? process.env.VOICESTUDIO_SECONDARY_URL || localEnv.VOICESTUDIO_SECONDARY_URL || "" : "",
         VITE_OPENAI_BASE: "/api/oa",
+        // Covers are drawn by a paid image model; tests that show them answer /api/covers themselves.
+        COVERS: "off",
         VITE_OPENAI_TTS_MODEL: "gpt-4o-mini-tts",
         OPENAI_URL: LIVE ? process.env.OPENAI_URL || localEnv.OPENAI_URL || "https://api.openai.com" : `http://127.0.0.1:${openaiPort}`,
         OPENAI_API_KEY: LIVE ? process.env.OPENAI_API_KEY || localEnv.OPENAI_API_KEY || "" : "oa-test-key",

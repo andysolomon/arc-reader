@@ -8,6 +8,7 @@ import type { MicService } from "@readaloud/practice/mic";
 import { audioCache } from "../lib/db";
 import { startLibrarySync } from "../lib/librarySync";
 import { audioNoticeMessage } from "../lib/storage";
+import { startCoverSync } from "../state/covers";
 import * as Practice from "../practice/subscriptions";
 import { listening } from "./listen";
 import { Message, type Breakpoint, type Model } from "./model";
@@ -43,6 +44,8 @@ const shell = Subscription.make<Model, Message>()((entry) => ({
   breakpoint: Subscription.persistentEntry(breakpoints),
   visibility: Subscription.persistentEntry(visibility),
   librarySync: Subscription.persistentEntry(listening<Message>((emit) => startLibrarySync(() => emit(Message.ChangedLibraryElsewhere())))),
+  // The Library's covers stay current for the app's whole life. The covers store keeps them; nothing comes back here.
+  covers: Subscription.persistentEntry(listening<Message>(() => startCoverSync())),
   // Saved audio is managed behind playback; say when that changed what is kept on this device.
   audioNotices: Subscription.persistentEntry(
     listening<Message>((emit) => audioCache.onNotice((notice) => emit(Message.HeardAudioNotice({ message: audioNoticeMessage(notice) })))),
