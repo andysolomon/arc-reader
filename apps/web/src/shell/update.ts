@@ -6,8 +6,7 @@ import { Command, Update } from "foldkit";
 import { modifyFields } from "foldkit/struct";
 import type { Url } from "foldkit/url";
 import type { MicService } from "@readaloud/practice/mic";
-import type { RerecordMicService } from "../studio/rerecord/commands";
-import type { DictationMicService } from "../studio/transcribe/commands";
+import type { Services as StudioServices } from "../studio/update";
 import type * as AuthModel from "../auth/model";
 import * as Auth from "../auth/update";
 import type * as PracticeModel from "../practice/model";
@@ -22,7 +21,7 @@ import {
 import { Message, type Flags, type Model, type PlayerAction, type Shortcut } from "./model";
 import { isAuth, isLibrary, isPage, isPractice, isShare, isStudio } from "./routes";
 
-type Return = Update.Return<Model, Message, MicService | DictationMicService | RerecordMicService>;
+type Return = Update.Return<Model, Message, MicService | StudioServices>;
 
 /** How long a note about saved audio stays up. */
 const AUDIO_NOTICE_MS = 6000;

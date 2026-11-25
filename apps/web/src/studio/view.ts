@@ -16,6 +16,7 @@ import { TOOLS, toolOf } from "./tools";
 import { view as rerecordView } from "./rerecord/view";
 import { view as termsView } from "./terms/view";
 import { view as transcribeView } from "./transcribe/view";
+import { view as workshopView } from "./workshop/view";
 
 export { toolOf } from "./tools";
 
@@ -100,10 +101,13 @@ export const view = defineView<Model, Message, { readonly pathname: string }>((m
       h.keyed("div")("terms", [h.Class("contents")], [
         h.submodel({ slotId: "terms", model: model.terms, view: termsView, toParentMessage: (message) => Message.GotTermsMessage({ message }) }),
       ]),
-      // Every tool but Transcribe, Dictate and Re-record is still React's.
+      // The gallery and Dub are still React's.
       h.keyed("div")("tool", [h.Class("contents"), h.OnMount(ToolSlot())], []),
       ...(Option.isSome(model.rerecord) ? [h.keyed("div")(`rerecord-${model.rerecord.value.id}`, [h.Class("contents")], [
         h.submodel({ slotId: "rerecord", model: model.rerecord.value, view: rerecordView, toParentMessage: (message) => Message.GotRerecordMessage({ message }) }),
+      ])] : []),
+      ...(Option.isSome(model.workshop) ? [h.keyed("div")(`workshop-${model.workshop.value.mode}`, [h.Class("contents")], [
+        h.submodel({ slotId: "workshop", model: model.workshop.value, view: workshopView, toParentMessage: (message) => Message.GotWorkshopMessage({ message }) }),
       ])] : []),
       ...(Option.isSome(model.tool) ? [h.keyed("div")(`transcribe-${model.tool.value.dictate}`, [h.Class("contents")], [
         h.submodel({ slotId: "transcribe", model: model.tool.value, view: transcribeView, toParentMessage: (message) => Message.GotTranscribeMessage({ message }) }),

@@ -9,6 +9,7 @@ import { defineView } from "foldkit/submodel";
 import { button } from "../../view/kit";
 import { voiceAvatar } from "../../view/voicePortrait";
 import { FIELD, PANEL, errorNotice, field, recorder } from "../parts";
+import { fromPassage } from "../reference";
 import { view as scriptView } from "../script/view";
 import { AudioFile, Message, type Model } from "./model";
 
@@ -55,7 +56,7 @@ const form = (model: Model, h: H, name: string): Html => {
       h.Class(FIELD), h.Rows(3), h.Value(model.reference), h.Placeholder("Leave blank to transcribe automatically."),
       h.OnInput((reference) => Message.ChangedReference({ reference })),
     ])),
-    ...(model.filled && model.reference === model.filled ? [h.p([h.Class("-mt-3 text-sm text-fg2")], ["Filled in from the passage you read. Edit it if you strayed from the script."])] : []),
+    ...(fromPassage(model) ? [h.p([h.Class("-mt-3 text-sm text-fg2")], ["Filled in from the passage you read. Edit it if you strayed from the script."])] : []),
     h.div([h.Class("flex flex-wrap items-center gap-3")], [
       button(h, { variant: "primary", disabled: saved || Option.isNone(model.chosen) || !model.name.trim(), loading: saving, onClick: Message.ClickedSave() }, [saved ? "Saved" : "Replace recording"]),
       backToVoices(h, saved ? `Back to ${name} in Voices` : "Cancel"),

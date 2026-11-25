@@ -11,7 +11,9 @@ export const toolOf = (pathname: string) => {
 };
 
 /** The tools drawn by the Foldkit frame; the rest are still React. */
-export const isFoldkitTool = (tool: string) => tool === "transcribe" || tool === "dictate";
+export const isFoldkitTool = (tool: string) => tool === "transcribe" || tool === "dictate" || tool === "clone" || tool === "design";
+
+export const isTranscribeTool = (tool: string) => tool === "transcribe" || tool === "dictate";
 
 /** The saved voice a Studio page re-records: Voices links Clone here with `?voice=<id>`. */
 export const rerecordingOf = (tool: string, search: string): string | null =>
