@@ -11,10 +11,11 @@ import { AudioLines, BookOpenCheck, Library, Link2, Mic, Moon, PanelLeft, Slider
 import { SHORTCUTS } from "../data/shortcuts";
 import { view as authView } from "../auth/view";
 import { view as practiceView } from "../practice/view/practice";
+import { view as studioView } from "../studio/view";
 import { cn, holdFocus, icon, iconButton } from "../view/kit";
 import { lend, type Slot } from "./islands";
 import { Message, type Model, type PlayerAction } from "./model";
-import { COMPOSE, LIBRARY, RAIL_WIDTH, SCREENS, isAuth, isCurrent, isPractice, isShare, type IconName, type Screen } from "./routes";
+import { COMPOSE, LIBRARY, RAIL_WIDTH, SCREENS, isAuth, isCurrent, isPractice, isShare, isStudio, type IconName, type Screen } from "./routes";
 import { showRail, showTabs, toastOffset } from "./update";
 
 type H = HtmlBuilder<Message>;
@@ -23,7 +24,7 @@ type H = HtmlBuilder<Message>;
 
 /** Lend this element to React for as long as it is on the page. */
 export const Island = Mount.define("Island", {
-  args: { slot: Schema.Literals(["page", "sidebar", "player", "pull"]) },
+  args: { slot: Schema.Literals(["page", "sidebar", "player", "pull", "studio-tool"]) },
   messages: [Message.MountedIsland],
   execute: ({ element, slot }) =>
     Effect.gen(function* () {
@@ -265,9 +266,14 @@ const sharing = (h: H): Html =>
     ]),
   ]);
 
-/** The screen itself: Practice, sign-in and the share page are drawn here; every other screen is still React's. */
+/** The screen itself: Practice, sign-in, the share page and Studio's frame are drawn here; every other screen is still React's. */
 const page = (model: Model, h: H): Html => {
   if (isShare(model.pathname)) return sharing(h);
+  if (isStudio(model.pathname) && Option.isSome(model.studio)) {
+    return h.keyed("div")("studio", [h.Class("contents")], [
+      h.submodel({ slotId: "studio", model: model.studio.value, view: studioView, viewInputs: { pathname: model.pathname }, toParentMessage: (message) => Message.GotStudioMessage({ message }) }),
+    ]);
+  }
   if (isAuth(model.pathname) && Option.isSome(model.auth)) {
     return h.keyed("div")("auth", [h.Class("contents")], [
       h.submodel({ slotId: "auth", model: model.auth.value, view: authView, toParentMessage: (message) => Message.GotAuthMessage({ message }) }),

@@ -29,7 +29,7 @@ const url = (pathname: string, search?: string): Url => ({
 });
 
 const at = (pathname: string, world: Partial<World> = {}, breakpoint: Model["breakpoint"] = "lg"): Model =>
-  ({ pathname, breakpoint, world: { ...WORLD, ...world }, practice: Option.none(), auth: Option.none() });
+  ({ pathname, breakpoint, world: { ...WORLD, ...world }, practice: Option.none(), auth: Option.none(), studio: Option.none(), touch: false });
 
 const names = (model: Model, message: Message) => update(model, message).commands?.map((command) => command.name) ?? [];
 const commandsOf = (model: Model, message: Message) => update(model, message).commands?.map((command) => [command.name, command.args]) ?? [];
@@ -38,18 +38,18 @@ const PRACTICE_FLAGS = { stored: null, today: "2026-11-24" };
 
 describe("init", () => {
   test("paints the theme and loads what the app shows everywhere", () => {
-    const { model, commands } = init({ breakpoint: "lg", world: WORLD }, url("/"));
+    const { model, commands } = init({ breakpoint: "lg", world: WORLD, touch: false }, url("/"));
     expect(model.pathname).toBe("/");
     expect(commands?.map((command) => command.name).sort()).toEqual(["ApplyTheme", "ChooseAudioLimit", "LoadVoices", "RefreshLibrary", "WatchBooks"]);
   });
 
   test("sends an unknown page back to the front door, in place", () => {
-    const { commands } = init({ breakpoint: "lg", world: WORLD }, url("/nowhere"));
+    const { commands } = init({ breakpoint: "lg", world: WORLD, touch: false }, url("/nowhere"));
     expect(commands?.filter((command) => command.name === "NavigateTo").map((command) => command.args)).toEqual([{ path: "/", replace: true }]);
   });
 
   test("opened on Practice, reads its progress first", () => {
-    expect(init({ breakpoint: "sm", world: WORLD }, url("/practice")).commands?.map((command) => command.name)).toContain("LoadPractice");
+    expect(init({ breakpoint: "sm", world: WORLD, touch: false }, url("/practice")).commands?.map((command) => command.name)).toContain("LoadPractice");
   });
 });
 
@@ -71,7 +71,7 @@ describe("the share page", () => {
   test("what the share sheet sent is imported once, on arrival", () => {
     expect(commandsOf(at("/library", {}, "sm"), Message.ChangedUrl({ url: url("/read/new", "title=Shared&text=Hello") }))).toEqual([["ImportShared", { search: "title=Shared&text=Hello" }]]);
     expect(names(at("/read/new", {}, "sm"), Message.ChangedUrl({ url: url("/read/new", "text=Again") }))).toEqual([]);
-    expect(init({ breakpoint: "sm", world: WORLD }, url("/read/new", "url=https%3A%2F%2Fnpr.org")).commands?.map((command) => command.name)).toContain("ImportShared");
+    expect(init({ breakpoint: "sm", world: WORLD, touch: false }, url("/read/new", "url=https%3A%2F%2Fnpr.org")).commands?.map((command) => command.name)).toContain("ImportShared");
   });
 
   test("stands two lines in for the text, with no React page under it", () => {

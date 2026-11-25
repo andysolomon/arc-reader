@@ -10,12 +10,14 @@ import type * as AuthModel from "../auth/model";
 import * as Auth from "../auth/update";
 import type * as PracticeModel from "../practice/model";
 import * as Practice from "../practice/update";
+import type * as StudioModel from "../studio/model";
+import * as Studio from "../studio/update";
 import {
   ApplyTheme, ChooseAudioLimit, CycleTheme, FocusLibrarySearch, ImportShared, Load, LoadPractice, LoadVoices, NavigateTo, RefreshLibrary,
   RefreshShared, ReloadUnnamedVoices, RetryPreparation, RunPlayerAction, SetRailOpen, ShowToast, WatchBooks,
 } from "./commands";
 import { Message, type Flags, type Model, type PlayerAction, type Shortcut } from "./model";
-import { isAuth, isLibrary, isPage, isPractice, isShare } from "./routes";
+import { isAuth, isLibrary, isPage, isPractice, isShare, isStudio } from "./routes";
 
 type Return = Update.Return<Model, Message, MicService>;
 
@@ -62,9 +64,21 @@ const foldAuth = Update.foldChild({
   toParentMessage: toAuth,
 });
 
+// The Studio frame -------------------------------------------------------------------------------
+
+const toStudio = (message: StudioModel.Message) => Message.GotStudioMessage({ message });
+
+const foldStudio = Update.foldChild({
+  update: Studio.update,
+  read: (model: Model) => model.studio,
+  write: (model: Model, studio: StudioModel.Model) => modifyFields(model, { studio: () => Option.some(studio) }),
+  toParentMessage: toStudio,
+});
+
 /**
- * Arriving at a page: an unknown one goes back to the front door, Practice and sign-in start
- * afresh, and what the share sheet sent is imported.
+ * Arriving at a page: an unknown one goes back to the front door, Practice, sign-in and Studio
+ * start afresh, and what the share sheet sent is imported. Moving between Studio's tools keeps
+ * its frame.
  */
 function arrive(model: Model, url: Url): Return {
   const { pathname } = url;
@@ -75,11 +89,17 @@ function arrive(model: Model, url: Url): Return {
     practice: (practice) => (isPractice(pathname) ? practice : Option.none()),
     // Sign-in starts from the address already given; it has nothing to load.
     auth: (auth) => (!isAuth(pathname) ? Option.none() : Option.isSome(auth) ? auth : Option.some(Auth.init({ email: model.world.email ?? "", builtInProxy: model.world.builtInProxy }).model)),
+    studio: (studio) => (isStudio(pathname) ? studio : Option.none()),
   });
+  // Studio asks VoiceStudio what it is ready for as it opens.
+  const studio = isStudio(pathname) && Option.isNone(next.studio)
+    ? Update.foldChildInit(Studio.init({ touch: model.touch }), { toParentModel: (opened: StudioModel.Model) => modifyFields(next, { studio: () => Option.some(opened) }), toParentMessage: toStudio })
+    : { model: next, commands: [] };
   const moved = pathname !== model.pathname;
   return {
-    model: next,
+    model: studio.model,
     commands: [
+      ...(studio.commands ?? []),
       ...(entering ? [LoadPractice()] : []),
       ...(moved && isShare(pathname) ? [ImportShared({ search: Option.getOrElse(url.search, () => "") })] : []),
       // The sidebar lists how far through each document is, which moves while you read.
@@ -184,12 +204,13 @@ export const update = (model: Model, message: Message): Return =>
     // The Practice screen
     GotPracticeMessage: ({ message }) => foldPractice(model, message),
     GotAuthMessage: ({ message }) => foldAuth(model, message),
+    GotStudioMessage: ({ message }) => foldStudio(model, message),
   });
 
 // INIT ------------------------------------------------------------------------------------------
 
 export function init(flags: Flags, url: Url): Return {
-  const model: Model = { pathname: "", breakpoint: flags.breakpoint, world: flags.world, practice: Option.none(), auth: Option.none() };
+  const model: Model = { pathname: "", breakpoint: flags.breakpoint, world: flags.world, practice: Option.none(), auth: Option.none(), studio: Option.none(), touch: flags.touch };
   const arrived = arrive(model, url);
   const commands = [
     ApplyTheme({ id: flags.world.theme }),

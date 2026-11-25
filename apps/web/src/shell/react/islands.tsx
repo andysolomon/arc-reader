@@ -7,7 +7,7 @@
 import { StrictMode, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { Route, Router, Routes, useLocation, type NavigationType } from "react-router-dom";
+import { Route, Router, Routes, useLocation, useParams, useSearchParams, type NavigationType } from "react-router-dom";
 import { MotionConfig } from "framer-motion";
 import { AvatarProvider } from "../../components/AvatarProvider";
 import { PlayerHost } from "../../components/PlayerHost";
@@ -20,7 +20,13 @@ import { LibraryPage } from "../../routes/Library";
 import { LinuxPage } from "../../routes/Linux";
 import { Reader } from "../../routes/Reader";
 import { SettingsPage } from "../../routes/Settings";
-import { StudioPage } from "../../routes/Studio";
+import { Dubbing } from "../../components/studio/Dubbing";
+import { ModelTerms } from "../../components/studio/ModelTerms";
+import { RerecordVoice } from "../../components/studio/RerecordVoice";
+import { Transcription } from "../../components/studio/Transcription";
+import { VoiceGallery } from "../../components/studio/VoiceGallery";
+import { VoiceWorkshop } from "../../components/studio/VoiceWorkshop";
+import { toolOf } from "../../studio/view";
 import { VoicesPage } from "../../routes/Voices";
 import { useLinkToasts } from "../../state/links";
 import * as history from "../history";
@@ -37,7 +43,7 @@ function Home() {
   return phone ? <LibraryPage /> : <Compose />;
 }
 
-/** The screens still drawn by React. Practice, sign-in and the share page are the shell's own; an unknown page is sent home by the shell. */
+/** The screens still drawn by React. Practice, sign-in, the share page and Studio's frame are the shell's own; an unknown page is sent home by the shell. */
 function Pages() {
   return (
     <Routes>
@@ -45,13 +51,26 @@ function Pages() {
       <Route path="/compose" element={<Compose />} />
       <Route path="/read/:id" element={<Reader />} />
       <Route path="/library" element={<LibraryPage />} />
-      <Route path="/studio" element={<StudioPage />} />
-      <Route path="/studio/:tool" element={<StudioPage />} />
       <Route path="/voices" element={<VoicesPage />} />
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/linux" element={<LinuxPage />} />
       <Route path="*" element={null} />
     </Routes>
+  );
+}
+
+/** The selected Studio tool, under the shell's Studio frame. */
+function StudioTool() {
+  const { tool } = useParams();
+  const selected = toolOf(`/studio/${tool ?? ""}`);
+  // Voices links "Re-record" here with the clone's id.
+  const [params] = useSearchParams();
+  const rerecording = selected === "clone" ? params.get("voice") : null;
+  return (
+    <>
+      <ModelTerms />
+      {selected === "gallery" ? <VoiceGallery /> : rerecording ? <RerecordVoice key={rerecording} id={rerecording} /> : selected === "clone" || selected === "design" ? <VoiceWorkshop key={selected} mode={selected} /> : selected === "dub" ? <Dubbing /> : <Transcription key={selected} dictate={selected === "dictate"} />}
+    </>
   );
 }
 
@@ -71,6 +90,7 @@ function Slots({ slots }: { slots: islands.Slots }) {
       {into("pull", <PullToRefresh target={pullTarget} />)}
       {into("sidebar", <SidebarLibrary />)}
       {into("page", <Pages />)}
+      {into("studio-tool", <Routes><Route path="/studio" element={<StudioTool />} /><Route path="/studio/:tool" element={<StudioTool />} /></Routes>)}
       {into("player", <PlayerHost />)}
     </ClipboardImportContext.Provider>
   );
