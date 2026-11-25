@@ -22,8 +22,7 @@ import { Reader } from "../../routes/Reader";
 import { SettingsPage } from "../../routes/Settings";
 import { Dubbing } from "../../components/studio/Dubbing";
 import { VoiceGallery } from "../../components/studio/VoiceGallery";
-import { VoiceWorkshop } from "../../components/studio/VoiceWorkshop";
-import { isFoldkitTool, rerecordingOf, toolOf } from "../../studio/tools";
+import { isFoldkitTool, toolOf } from "../../studio/tools";
 import { VoicesPage } from "../../routes/Voices";
 import { useLinkToasts } from "../../state/links";
 import * as history from "../history";
@@ -56,14 +55,13 @@ function Pages() {
   );
 }
 
-/** The selected Studio tool, under the shell's Studio frame. Transcribe, Dictate, Re-record and the model terms are the frame's own. */
+/** The selected Studio tool, under the shell's Studio frame. Every other tool, and the model terms, are the frame's own. */
 function StudioTool() {
   const { tool } = useParams();
   const selected = toolOf(`/studio/${tool ?? ""}`);
-  const { search } = useLocation();
   return (
     <>
-      {isFoldkitTool(selected) || rerecordingOf(selected, search) ? null : selected === "gallery" ? <VoiceGallery /> : selected === "clone" || selected === "design" ? <VoiceWorkshop key={selected} mode={selected} /> : <Dubbing />}
+      {isFoldkitTool(selected) ? null : selected === "gallery" ? <VoiceGallery /> : <Dubbing />}
     </>
   );
 }

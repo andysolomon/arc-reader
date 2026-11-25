@@ -4,6 +4,7 @@
 import { Option } from "effect";
 import { Update } from "foldkit";
 import { modifyFields } from "foldkit/struct";
+import { afterRecording, afterUpload } from "../reference";
 import type * as ScriptModel from "../script/model";
 import * as Script from "../script/update";
 import { FinishRecording, LoadProfile, Rerecord, type RerecordMicService } from "./commands";
@@ -35,15 +36,8 @@ const foldScript = Update.foldChild({
 const chose = (model: Model, file: File | undefined): Model =>
   modifyFields(model, { chosen: () => (file ? Option.some({ id: model.files + 1, file }) : Option.none()), files: (n) => n + 1, saved: () => false });
 
-/** A recording was read from the passage: its words go into the reference, unless the user typed their own. */
-const recorded = (model: Model): Model => {
-  const text = Option.match(model.script.script, { onNone: () => "", onSome: (script) => script.text });
-  return text && (model.reference === model.filled || !model.reference.trim()) ? modifyFields(model, { reference: () => text, filled: () => text }) : model;
-};
-
-/** An uploaded file wasn't read from the passage, so a filled-in passage goes. */
-const uploaded = (model: Model): Model =>
-  modifyFields(model, { reference: (reference) => (model.filled && reference === model.filled ? "" : reference), filled: () => "" });
+const recorded = (model: Model): Model => ({ ...model, ...afterRecording(model, Option.match(model.script.script, { onNone: () => "", onSome: (script) => script.text })) });
+const uploaded = (model: Model): Model => ({ ...model, ...afterUpload(model) });
 
 const profileName = (model: Model) => (model.loading._tag === "Loaded" ? model.loading.profile.name : "");
 

@@ -5,7 +5,7 @@
 import { Schema, Stream } from "effect";
 import { ManagedResource, Subscription } from "foldkit";
 import type { MicService } from "@readaloud/practice/mic";
-import type { DictationMicService } from "../studio/transcribe/commands";
+import type { Services as StudioServices } from "../studio/update";
 import { audioCache } from "../lib/db";
 import { startLibrarySync } from "../lib/librarySync";
 import { audioNoticeMessage } from "../lib/storage";
@@ -127,4 +127,4 @@ export const managedResources = ManagedResource.aggregate(
   ManagedResource.lift(Studio.managedResources)<Model, Message>({ read: (model) => model.studio, toParentMessage: toStudio }),
 );
 
-export type Services = MicService | DictationMicService;
+export type Services = MicService | StudioServices;

@@ -8,6 +8,7 @@ import { defineMessageUnion } from "foldkit/message";
 import { defineTaggedUnion } from "foldkit/schema";
 import * as Rerecord from "./rerecord/model";
 import * as Terms from "./terms/model";
+import * as Workshop from "./workshop/model";
 import * as Transcribe from "./transcribe/model";
 
 /** One capability VoiceStudio has or lacks. */
@@ -32,6 +33,8 @@ export const Model = Schema.Struct({
   tool: Schema.Option(Transcribe.Model),
   /** Re-record, while a saved clone's recording is being replaced. */
   rerecord: Schema.Option(Rerecord.Model),
+  /** Clone or Design, while one is open (Clone without a voice to re-record). */
+  workshop: Schema.Option(Workshop.Model),
 });
 export type Model = typeof Model.Type;
 
@@ -49,6 +52,7 @@ export const Message = defineMessageUnion({
   GotTranscribeMessage: { message: Transcribe.Message },
   GotTermsMessage: { message: Terms.Message },
   GotRerecordMessage: { message: Rerecord.Message },
+  GotWorkshopMessage: { message: Workshop.Message },
 
   // Commands
   SucceededCheckReadiness: { asked: Schema.Number, checks: Schema.Array(Check) },

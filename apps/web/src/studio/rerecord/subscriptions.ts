@@ -13,7 +13,8 @@ import { useVoices } from "../../state/voices";
 import { RerecordMic, type RerecordMicService } from "./commands";
 import { Message, type Avatar, type Model } from "./model";
 
-const avatarOf = (id: string): Option.Option<Avatar> => {
+/** The portrait of a saved voice, once the voice list has it. */
+export const avatarOf = (id: string): Option.Option<Avatar> => {
   const voice = useVoices.getState().voices.find((v) => v.id === id);
   if (!voice) return Option.none();
   const { name, hue, engine, tags, kind, description, gender, age, archetype } = voice;
@@ -21,7 +22,7 @@ const avatarOf = (id: string): Option.Option<Avatar> => {
   return Option.some({ voice: portrait, image: useAvatars.getState().entries[voiceAvatarIdentity(portrait)]?.url ?? null });
 };
 
-const same = (a: Option.Option<Avatar>, b: Option.Option<Avatar>) =>
+export const sameAvatar = (a: Option.Option<Avatar>, b: Option.Option<Avatar>) =>
   Option.isNone(a) ? Option.isNone(b) : Option.isSome(b) && JSON.stringify(a.value) === JSON.stringify(b.value);
 
 export const subscriptions = Subscription.make<Model, Message, RerecordMicService>()((entry) => ({
@@ -34,7 +35,7 @@ export const subscriptions = Subscription.make<Model, Message, RerecordMicServic
           let last: Option.Option<Avatar> | null = null;
           const check = () => {
             const next = avatarOf(id);
-            if (last && same(last, next)) return;
+            if (last && sameAvatar(last, next)) return;
             last = next;
             emit(Message.ChangedAvatar({ avatar: next }));
           };

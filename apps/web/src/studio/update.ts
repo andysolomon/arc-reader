@@ -10,17 +10,22 @@ import type * as RerecordModel from "./rerecord/model";
 import * as Rerecord from "./rerecord/update";
 import type { DictationMicService } from "./transcribe/commands";
 import { Message, Readiness, type Flags, type Model } from "./model";
-import { isFoldkitTool, rerecordingOf } from "./tools";
+import { isTranscribeTool, rerecordingOf } from "./tools";
+import type { WorkshopMicService } from "./workshop/commands";
+import type * as WorkshopModel from "./workshop/model";
+import * as Workshop from "./workshop/update";
 import type * as TermsModel from "./terms/model";
 import * as Terms from "./terms/update";
 import type * as TranscribeModel from "./transcribe/model";
 import * as Transcribe from "./transcribe/update";
 
-type Return = Update.Return<Model, Message, DictationMicService | RerecordMicService>;
+type Return = Update.Return<Model, Message, DictationMicService | RerecordMicService | WorkshopMicService>;
+
+export type Services = DictationMicService | RerecordMicService | WorkshopMicService;
 
 /** Transcribe and Dictate start afresh each time one opens, and are let go when another tool does. */
 const toolFor = (current: Model["tool"], tool: string): Model["tool"] => {
-  if (!isFoldkitTool(tool)) return Option.none();
+  if (!isTranscribeTool(tool)) return Option.none();
   const dictate = tool === "dictate";
   return Option.isSome(current) && current.value.dictate === dictate ? current : Option.some(Transcribe.init(dictate));
 };
@@ -32,7 +37,7 @@ const toRerecord = (message: RerecordModel.Message) => Message.GotRerecordMessag
 /** Opening Studio asks VoiceStudio what it is ready for, and which model terms still need accepting. */
 export function init({ touch, tool, search }: Flags): Return {
   const started = Update.foldChildInit(Terms.init(), {
-    toParentModel: (terms: TermsModel.Model): Model => ({ readiness: Readiness.Checking({ asked: 1 }), touch, terms, tool: toolFor(Option.none(), tool), rerecord: Option.none() }),
+    toParentModel: (terms: TermsModel.Model): Model => ({ readiness: Readiness.Checking({ asked: 1 }), touch, terms, tool: toolFor(Option.none(), tool), rerecord: Option.none(), workshop: Option.none() }),
     toParentMessage: toTerms,
   });
   const opened = reflectTool(started.model, tool, search);
@@ -54,13 +59,33 @@ export function reflectTool(model: Model, tool: string, search: string): Return 
   const transcribe = toolFor(model.tool, tool);
   const withTool = transcribe === model.tool ? model : modifyFields(model, { tool: () => transcribe });
   const voice = rerecordingOf(tool, search);
-  if (voice === null) return { model: Option.isNone(withTool.rerecord) ? withTool : modifyFields(withTool, { rerecord: () => Option.none() }) };
-  if (Option.isSome(withTool.rerecord) && withTool.rerecord.value.id === voice) return { model: withTool };
-  return Update.foldChildInit(Rerecord.init(voice), {
-    toParentModel: (rerecord: RerecordModel.Model) => modifyFields(withTool, { rerecord: () => Option.some(rerecord) }),
-    toParentMessage: toRerecord,
+  const rerecord: Return = voice === null
+    ? { model: Option.isNone(withTool.rerecord) ? withTool : modifyFields(withTool, { rerecord: () => Option.none() }) }
+    : Option.isSome(withTool.rerecord) && withTool.rerecord.value.id === voice
+      ? { model: withTool }
+      : Update.foldChildInit(Rerecord.init(voice), {
+        toParentModel: (opened: RerecordModel.Model) => modifyFields(withTool, { rerecord: () => Option.some(opened) }),
+        toParentMessage: toRerecord,
+      });
+  const mode = voice === null && (tool === "clone" || tool === "design") ? tool : null;
+  const current = rerecord.model;
+  if (mode === null) return Option.isNone(current.workshop) ? rerecord : { ...rerecord, model: modifyFields(current, { workshop: () => Option.none() }) };
+  if (Option.isSome(current.workshop) && current.workshop.value.mode === mode) return rerecord;
+  const workshop = Update.foldChildInit(Workshop.init(mode), {
+    toParentModel: (opened: WorkshopModel.Model) => modifyFields(current, { workshop: () => Option.some(opened) }),
+    toParentMessage: toWorkshop,
   });
+  return { model: workshop.model, commands: [...(rerecord.commands ?? []), ...(workshop.commands ?? [])] };
 }
+
+const toWorkshop = (message: WorkshopModel.Message) => Message.GotWorkshopMessage({ message });
+
+const foldWorkshop = Update.foldChild({
+  update: Workshop.update,
+  read: (model: Model) => model.workshop,
+  write: (model: Model, workshop: WorkshopModel.Model) => modifyFields(model, { workshop: () => Option.some(workshop) }),
+  toParentMessage: toWorkshop,
+});
 
 const foldRerecord = Update.foldChild({
   update: Rerecord.update,
@@ -94,4 +119,5 @@ export const update = (model: Model, message: Message): Return =>
     GotTranscribeMessage: ({ message }) => foldTranscribe(model, message),
     GotTermsMessage: ({ message }) => foldTerms(model, message),
     GotRerecordMessage: ({ message }) => foldRerecord(model, message),
+    GotWorkshopMessage: ({ message }) => foldWorkshop(model, message),
   });
