@@ -21,7 +21,6 @@ import { LinuxPage } from "../../routes/Linux";
 import { Reader } from "../../routes/Reader";
 import { SettingsPage } from "../../routes/Settings";
 import { Dubbing } from "../../components/studio/Dubbing";
-import { ModelTerms } from "../../components/studio/ModelTerms";
 import { RerecordVoice } from "../../components/studio/RerecordVoice";
 import { VoiceGallery } from "../../components/studio/VoiceGallery";
 import { VoiceWorkshop } from "../../components/studio/VoiceWorkshop";
@@ -58,7 +57,7 @@ function Pages() {
   );
 }
 
-/** The model terms and the selected Studio tool, under the shell's Studio frame. Transcribe and Dictate are the frame's own. */
+/** The selected Studio tool, under the shell's Studio frame. Transcribe and Dictate, and the model terms, are the frame's own. */
 function StudioTool() {
   const { tool } = useParams();
   const selected = toolOf(`/studio/${tool ?? ""}`);
@@ -67,7 +66,6 @@ function StudioTool() {
   const rerecording = selected === "clone" ? params.get("voice") : null;
   return (
     <>
-      <ModelTerms />
       {isFoldkitTool(selected) ? null : selected === "gallery" ? <VoiceGallery /> : rerecording ? <RerecordVoice key={rerecording} id={rerecording} /> : selected === "clone" || selected === "design" ? <VoiceWorkshop key={selected} mode={selected} /> : <Dubbing />}
     </>
   );

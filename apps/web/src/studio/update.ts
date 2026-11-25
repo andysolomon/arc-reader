@@ -8,6 +8,8 @@ import { CheckReadiness } from "./commands";
 import type { DictationMicService } from "./transcribe/commands";
 import { Message, Readiness, type Flags, type Model } from "./model";
 import { isFoldkitTool } from "./tools";
+import type * as TermsModel from "./terms/model";
+import * as Terms from "./terms/update";
 import type * as TranscribeModel from "./transcribe/model";
 import * as Transcribe from "./transcribe/update";
 
@@ -20,10 +22,22 @@ const toolFor = (current: Model["tool"], tool: string): Model["tool"] => {
   return Option.isSome(current) && current.value.dictate === dictate ? current : Option.some(Transcribe.init(dictate));
 };
 
-/** Opening Studio asks VoiceStudio what it is ready for. */
-export const init = ({ touch, tool }: Flags): Return => ({
-  model: { readiness: Readiness.Checking({ asked: 1 }), touch, tool: toolFor(Option.none(), tool) },
-  commands: [CheckReadiness({ asked: 1 })],
+const toTerms = (message: TermsModel.Message) => Message.GotTermsMessage({ message });
+
+/** Opening Studio asks VoiceStudio what it is ready for, and which model terms still need accepting. */
+export function init({ touch, tool }: Flags): Return {
+  const started = Update.foldChildInit(Terms.init(), {
+    toParentModel: (terms: TermsModel.Model): Model => ({ readiness: Readiness.Checking({ asked: 1 }), touch, terms, tool: toolFor(Option.none(), tool) }),
+    toParentMessage: toTerms,
+  });
+  return { model: started.model, commands: [CheckReadiness({ asked: 1 }), ...(started.commands ?? [])] };
+}
+
+const foldTerms = Update.foldChild({
+  update: Terms.update,
+  read: (model: Model) => Option.some(model.terms),
+  write: (model: Model, terms: TermsModel.Model) => modifyFields(model, { terms: () => terms }),
+  toParentMessage: toTerms,
 });
 
 /** Studio follows the page to another tool. */
@@ -55,4 +69,5 @@ export const update = (model: Model, message: Message): Return =>
       answers(model, asked) ? { model: modifyFields(model, { readiness: () => Readiness.Unavailable({ asked, error }) }) } : { model },
     MountedToolSlot: () => ({ model }),
     GotTranscribeMessage: ({ message }) => foldTranscribe(model, message),
+    GotTermsMessage: ({ message }) => foldTerms(model, message),
   });
