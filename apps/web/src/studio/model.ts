@@ -6,6 +6,7 @@
 import { Schema } from "effect";
 import { defineMessageUnion } from "foldkit/message";
 import { defineTaggedUnion } from "foldkit/schema";
+import * as Terms from "./terms/model";
 import * as Transcribe from "./transcribe/model";
 
 /** One capability VoiceStudio has or lacks. */
@@ -24,6 +25,8 @@ export const Model = Schema.Struct({
   readiness: Readiness,
   /** A touch screen gets bigger buttons. */
   touch: Schema.Boolean,
+  /** The voice models' licences, which must be accepted before VoiceStudio generates voices. */
+  terms: Terms.Model,
   /** Transcribe or Dictate, while one is open. The other tools are still React. */
   tool: Schema.Option(Transcribe.Model),
 });
@@ -41,6 +44,7 @@ export const Message = defineMessageUnion({
 
   // The open tool
   GotTranscribeMessage: { message: Transcribe.Message },
+  GotTermsMessage: { message: Terms.Message },
 
   // Commands
   SucceededCheckReadiness: { asked: Schema.Number, checks: Schema.Array(Check) },

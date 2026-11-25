@@ -13,6 +13,7 @@ import { lend } from "../shell/islands";
 import { cn, icon } from "../view/kit";
 import { Message, type Check, type Model } from "./model";
 import { TOOLS, toolOf } from "./tools";
+import { view as termsView } from "./terms/view";
 import { view as transcribeView } from "./transcribe/view";
 
 export { toolOf } from "./tools";
@@ -95,7 +96,10 @@ export const view = defineView<Model, Message, { readonly pathname: string }>((m
             h.Class(cn(TAB, selected === id ? "border-fg bg-fg text-bg hover:text-bg" : "border-line bg-bg2 text-fg hover:bg-bg3")),
           ], [label]);
         })),
-      // The model terms, and every tool but Transcribe and Dictate, are still React's.
+      h.keyed("div")("terms", [h.Class("contents")], [
+        h.submodel({ slotId: "terms", model: model.terms, view: termsView, toParentMessage: (message) => Message.GotTermsMessage({ message }) }),
+      ]),
+      // Every tool but Transcribe and Dictate is still React's.
       h.keyed("div")("tool", [h.Class("contents"), h.OnMount(ToolSlot())], []),
       ...(Option.isSome(model.tool) ? [h.keyed("div")(`transcribe-${model.tool.value.dictate}`, [h.Class("contents")], [
         h.submodel({ slotId: "transcribe", model: model.tool.value, view: transcribeView, toParentMessage: (message) => Message.GotTranscribeMessage({ message }) }),
