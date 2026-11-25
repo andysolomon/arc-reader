@@ -6,6 +6,7 @@
 import { Schema } from "effect";
 import { defineMessageUnion } from "foldkit/message";
 import { defineTaggedUnion } from "foldkit/schema";
+import * as Transcribe from "./transcribe/model";
 
 /** One capability VoiceStudio has or lacks. */
 export const Check = Schema.Struct({ label: Schema.String, value: Schema.String, ok: Schema.Boolean });
@@ -23,10 +24,12 @@ export const Model = Schema.Struct({
   readiness: Readiness,
   /** A touch screen gets bigger buttons. */
   touch: Schema.Boolean,
+  /** Transcribe or Dictate, while one is open. The other tools are still React. */
+  tool: Schema.Option(Transcribe.Model),
 });
 export type Model = typeof Model.Type;
 
-export const Flags = Schema.Struct({ touch: Schema.Boolean });
+export const Flags = Schema.Struct({ touch: Schema.Boolean, tool: Schema.String });
 export type Flags = typeof Flags.Type;
 
 export const Message = defineMessageUnion({
@@ -35,6 +38,9 @@ export const Message = defineMessageUnion({
 
   // Mounts
   MountedToolSlot: {},
+
+  // The open tool
+  GotTranscribeMessage: { message: Transcribe.Message },
 
   // Commands
   SucceededCheckReadiness: { asked: Schema.Number, checks: Schema.Array(Check) },

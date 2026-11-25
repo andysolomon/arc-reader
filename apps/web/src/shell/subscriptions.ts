@@ -5,11 +5,13 @@
 import { Schema, Stream } from "effect";
 import { ManagedResource, Subscription } from "foldkit";
 import type { MicService } from "@readaloud/practice/mic";
+import type { DictationMicService } from "../studio/transcribe/commands";
 import { audioCache } from "../lib/db";
 import { startLibrarySync } from "../lib/librarySync";
 import { audioNoticeMessage } from "../lib/storage";
 import { startCoverSync } from "../state/covers";
 import * as Practice from "../practice/subscriptions";
+import * as Studio from "../studio/subscriptions";
 import { listening } from "./listen";
 import { Message, type Breakpoint, type Model } from "./model";
 import { isReader } from "./routes";
@@ -113,12 +115,16 @@ const toPractice = (message: Parameters<typeof Message.GotPracticeMessage>[0]["m
 
 const practice = Subscription.lift(Practice.subscriptions)<Model, Message>({ read: (model) => model.practice, toParentMessage: toPractice });
 
-export const subscriptions = Subscription.aggregate(shell, practice);
+const toStudio = (message: Parameters<typeof Message.GotStudioMessage>[0]["message"]) => Message.GotStudioMessage({ message });
 
-/** The microphone, while Practice holds it. Leaving Practice lets it go. */
-export const managedResources = ManagedResource.lift(Practice.managedResources)<Model, Message>({
-  read: (model) => model.practice,
-  toParentMessage: toPractice,
-});
+const studio = Subscription.lift(Studio.subscriptions)<Model, Message>({ read: (model) => model.studio, toParentMessage: toStudio });
 
-export type Services = MicService;
+export const subscriptions = Subscription.aggregate(shell, practice, studio);
+
+/** The microphone, while Practice or Dictate holds it. Leaving the page lets it go. */
+export const managedResources = ManagedResource.aggregate(
+  ManagedResource.lift(Practice.managedResources)<Model, Message>({ read: (model) => model.practice, toParentMessage: toPractice }),
+  ManagedResource.lift(Studio.managedResources)<Model, Message>({ read: (model) => model.studio, toParentMessage: toStudio }),
+);
+
+export type Services = MicService | DictationMicService;

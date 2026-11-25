@@ -3,7 +3,7 @@
  * are the React screen's (routes/Studio.tsx before the move), so it looks the same. The selected
  * tool is still React: the frame leaves an empty slot for it (shell/islands.ts).
  */
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { Mount } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import { defineView } from "foldkit/submodel";
@@ -12,18 +12,12 @@ import { VOICE_SERVICES, voiceServiceColor } from "@readaloud/tokens";
 import { lend } from "../shell/islands";
 import { cn, icon } from "../view/kit";
 import { Message, type Check, type Model } from "./model";
+import { TOOLS, toolOf } from "./tools";
+import { view as transcribeView } from "./transcribe/view";
+
+export { toolOf } from "./tools";
 
 type H = HtmlBuilder<Message>;
-
-export const TOOLS: ReadonlyArray<readonly [string, string]> = [
-  ["gallery", "Voice gallery"], ["clone", "Clone"], ["design", "Design"], ["dub", "Dub video"], ["dictate", "Dictate"], ["transcribe", "Transcribe"],
-];
-
-/** The tool a Studio page shows: the one it names, or the gallery. */
-export const toolOf = (pathname: string) => {
-  const named = pathname.replace(/\/$/, "").split("/")[2] ?? "gallery";
-  return TOOLS.some(([id]) => id === named) ? named : "gallery";
-};
 
 /** Lend the tool's slot to React for as long as the frame shows it. */
 export const ToolSlot = Mount.define("ToolSlot", {
@@ -101,8 +95,11 @@ export const view = defineView<Model, Message, { readonly pathname: string }>((m
             h.Class(cn(TAB, selected === id ? "border-fg bg-fg text-bg hover:text-bg" : "border-line bg-bg2 text-fg hover:bg-bg3")),
           ], [label]);
         })),
-      // The model terms and the selected tool are still React's.
+      // The model terms, and every tool but Transcribe and Dictate, are still React's.
       h.keyed("div")("tool", [h.Class("contents"), h.OnMount(ToolSlot())], []),
+      ...(Option.isSome(model.tool) ? [h.keyed("div")(`transcribe-${model.tool.value.dictate}`, [h.Class("contents")], [
+        h.submodel({ slotId: "transcribe", model: model.tool.value, view: transcribeView, toParentMessage: (message) => Message.GotTranscribeMessage({ message }) }),
+      ])] : []),
     ]),
   ]);
 });
