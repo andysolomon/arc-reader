@@ -10,6 +10,8 @@ import type { Services as StudioServices } from "../studio/update";
 import type * as AuthModel from "../auth/model";
 import type * as LinuxModel from "../linux/model";
 import * as Linux from "../linux/update";
+import type * as SettingsModel from "../settings/model";
+import * as Settings from "../settings/update";
 import * as Auth from "../auth/update";
 import type * as PracticeModel from "../practice/model";
 import * as Practice from "../practice/update";
@@ -21,7 +23,7 @@ import {
   RefreshShared, ReloadUnnamedVoices, RetryPreparation, RunPlayerAction, SetRailOpen, ShowToast, WatchBooks,
 } from "./commands";
 import { Message, type Flags, type Model, type PlayerAction, type Shortcut } from "./model";
-import { isAuth, isLibrary, isLinux, isPage, isPractice, isShare, isStudio } from "./routes";
+import { isAuth, isLibrary, isLinux, isPage, isPractice, isSettings, isShare, isStudio } from "./routes";
 
 type Return = Update.Return<Model, Message, MicService | StudioServices>;
 
@@ -79,6 +81,17 @@ const foldLinux = Update.foldChild({
   toParentMessage: (message: LinuxModel.Message) => Message.GotLinuxMessage({ message }),
 });
 
+// The Settings page -----------------------------------------------------------------------------
+
+const toSettings = (message: SettingsModel.Message) => Message.GotSettingsMessage({ message });
+
+const foldSettings = Update.foldChild({
+  update: Settings.update,
+  read: (model: Model) => model.settings,
+  write: (model: Model, settings: SettingsModel.Model) => modifyFields(model, { settings: () => Option.some(settings) }),
+  toParentMessage: toSettings,
+});
+
 // The Studio frame -------------------------------------------------------------------------------
 
 const toStudio = (message: StudioModel.Message) => Message.GotStudioMessage({ message });
@@ -105,28 +118,36 @@ function arrive(model: Model, url: Url): Return {
     // Sign-in starts from the address already given; it has nothing to load.
     auth: (auth) => (!isAuth(pathname) ? Option.none() : Option.isSome(auth) ? auth : Option.some(Auth.init({ email: model.world.email ?? "", builtInProxy: model.world.builtInProxy }).model)),
     linux: (linux) => (!isLinux(pathname) ? Option.none() : Option.isSome(linux) ? linux : Option.some(Linux.init())),
+    settings: (settings) => (isSettings(pathname) ? settings : Option.none()),
     studio: (studio) => {
       if (!isStudio(pathname) || Option.isNone(studio)) return isStudio(pathname) ? studio : Option.none();
       return studio;
     },
   });
   // Studio asks VoiceStudio what it is ready for as it opens.
-  const studio = isStudio(pathname) && Option.isNone(next.studio)
-    ? Update.foldChildInit(Studio.init({ touch: model.touch, tool: toolOf(pathname), search: searchOf(url) }), { toParentModel: (opened: StudioModel.Model) => modifyFields(next, { studio: () => Option.some(opened) }), toParentMessage: toStudio })
-    : Option.isSome(next.studio)
+  // Settings asks the server about its keys as it opens.
+  const opened = isSettings(pathname) && Option.isNone(next.settings)
+    ? Update.foldChildInit(Settings.init(), { toParentModel: (s: SettingsModel.Model) => modifyFields(next, { settings: () => Option.some(s) }), toParentMessage: toSettings })
+    : { model: next, commands: [] };
+  const settingsCommands = opened.commands ?? [];
+  const afterSettings = opened.model;
+  const studio = isStudio(pathname) && Option.isNone(afterSettings.studio)
+    ? Update.foldChildInit(Studio.init({ touch: model.touch, tool: toolOf(pathname), search: searchOf(url) }), { toParentModel: (opened: StudioModel.Model) => modifyFields(afterSettings, { studio: () => Option.some(opened) }), toParentMessage: toStudio })
+    : Option.isSome(afterSettings.studio)
       // Studio follows the page to another tool, which may need to load what it shows.
       ? (() => {
-        const reflected = Studio.reflectTool(next.studio.value, toolOf(pathname), searchOf(url));
+        const reflected = Studio.reflectTool(afterSettings.studio.value, toolOf(pathname), searchOf(url));
         return {
-          model: reflected.model === next.studio.value ? next : modifyFields(next, { studio: () => Option.some(reflected.model) }),
+          model: reflected.model === afterSettings.studio.value ? afterSettings : modifyFields(afterSettings, { studio: () => Option.some(reflected.model) }),
           commands: (reflected.commands ?? []).map((command) => Command.mapMessage(command, toStudio)),
         };
       })()
-      : { model: next, commands: [] };
+      : { model: afterSettings, commands: [] };
   const moved = pathname !== model.pathname;
   return {
     model: studio.model,
     commands: [
+      ...settingsCommands,
       ...(studio.commands ?? []),
       ...(entering ? [LoadPractice()] : []),
       ...(moved && isShare(pathname) ? [ImportShared({ search: Option.getOrElse(url.search, () => "") })] : []),
@@ -234,12 +255,13 @@ export const update = (model: Model, message: Message): Return =>
     GotAuthMessage: ({ message }) => foldAuth(model, message),
     GotStudioMessage: ({ message }) => foldStudio(model, message),
     GotLinuxMessage: ({ message }) => foldLinux(model, message),
+    GotSettingsMessage: ({ message }) => foldSettings(model, message),
   });
 
 // INIT ------------------------------------------------------------------------------------------
 
 export function init(flags: Flags, url: Url): Return {
-  const model: Model = { pathname: "", breakpoint: flags.breakpoint, world: flags.world, practice: Option.none(), auth: Option.none(), studio: Option.none(), linux: Option.none(), touch: flags.touch };
+  const model: Model = { pathname: "", breakpoint: flags.breakpoint, world: flags.world, practice: Option.none(), auth: Option.none(), studio: Option.none(), linux: Option.none(), settings: Option.none(), touch: flags.touch };
   const arrived = arrive(model, url);
   const commands = [
     ApplyTheme({ id: flags.world.theme }),

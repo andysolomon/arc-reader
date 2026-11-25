@@ -18,7 +18,8 @@ import { ClipboardImportContext, useClipboardImportController } from "../../hook
 import { Compose } from "../../routes/Compose";
 import { LibraryPage } from "../../routes/Library";
 import { Reader } from "../../routes/Reader";
-import { SettingsPage } from "../../routes/Settings";
+import { ApiUsage } from "../../components/ApiUsage";
+import { StorageSettings } from "../../components/StorageSettings";
 import { VoicesPage } from "../../routes/Voices";
 import { useLinkToasts } from "../../state/links";
 import * as history from "../history";
@@ -35,7 +36,7 @@ function Home() {
   return phone ? <LibraryPage /> : <Compose />;
 }
 
-/** The screens still drawn by React. Practice, sign-in, the share page, Studio and the Linux page are the shell's own; an unknown page is sent home by the shell. */
+/** The screens still drawn by React. Practice, sign-in, the share page, Studio, Settings and the Linux page are the shell's own; an unknown page is sent home by the shell. */
 function Pages() {
   return (
     <Routes>
@@ -44,7 +45,6 @@ function Pages() {
       <Route path="/read/:id" element={<Reader />} />
       <Route path="/library" element={<LibraryPage />} />
       <Route path="/voices" element={<VoicesPage />} />
-      <Route path="/settings" element={<SettingsPage />} />
       <Route path="*" element={null} />
     </Routes>
   );
@@ -66,6 +66,8 @@ function Slots({ slots }: { slots: islands.Slots }) {
       {into("pull", <PullToRefresh target={pullTarget} />)}
       {into("sidebar", <SidebarLibrary />)}
       {into("page", <Pages />)}
+      {into("settings-storage", <StorageSettings />)}
+      {into("settings-usage", <ApiUsage />)}
       {into("player", <PlayerHost />)}
     </ClipboardImportContext.Provider>
   );

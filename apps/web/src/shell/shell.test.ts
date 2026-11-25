@@ -29,7 +29,7 @@ const url = (pathname: string, search?: string): Url => ({
 });
 
 const at = (pathname: string, world: Partial<World> = {}, breakpoint: Model["breakpoint"] = "lg"): Model =>
-  ({ pathname, breakpoint, world: { ...WORLD, ...world }, practice: Option.none(), auth: Option.none(), studio: Option.none(), linux: Option.none(), touch: false });
+  ({ pathname, breakpoint, world: { ...WORLD, ...world }, practice: Option.none(), auth: Option.none(), studio: Option.none(), linux: Option.none(), settings: Option.none(), touch: false });
 
 const names = (model: Model, message: Message) => update(model, message).commands?.map((command) => command.name) ?? [];
 const commandsOf = (model: Model, message: Message) => update(model, message).commands?.map((command) => [command.name, command.args]) ?? [];
