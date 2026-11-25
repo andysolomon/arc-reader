@@ -23,10 +23,9 @@ import { SettingsPage } from "../../routes/Settings";
 import { Dubbing } from "../../components/studio/Dubbing";
 import { ModelTerms } from "../../components/studio/ModelTerms";
 import { RerecordVoice } from "../../components/studio/RerecordVoice";
-import { Transcription } from "../../components/studio/Transcription";
 import { VoiceGallery } from "../../components/studio/VoiceGallery";
 import { VoiceWorkshop } from "../../components/studio/VoiceWorkshop";
-import { toolOf } from "../../studio/view";
+import { isFoldkitTool, toolOf } from "../../studio/tools";
 import { VoicesPage } from "../../routes/Voices";
 import { useLinkToasts } from "../../state/links";
 import * as history from "../history";
@@ -59,7 +58,7 @@ function Pages() {
   );
 }
 
-/** The selected Studio tool, under the shell's Studio frame. */
+/** The model terms and the selected Studio tool, under the shell's Studio frame. Transcribe and Dictate are the frame's own. */
 function StudioTool() {
   const { tool } = useParams();
   const selected = toolOf(`/studio/${tool ?? ""}`);
@@ -69,7 +68,7 @@ function StudioTool() {
   return (
     <>
       <ModelTerms />
-      {selected === "gallery" ? <VoiceGallery /> : rerecording ? <RerecordVoice key={rerecording} id={rerecording} /> : selected === "clone" || selected === "design" ? <VoiceWorkshop key={selected} mode={selected} /> : selected === "dub" ? <Dubbing /> : <Transcription key={selected} dictate={selected === "dictate"} />}
+      {isFoldkitTool(selected) ? null : selected === "gallery" ? <VoiceGallery /> : rerecording ? <RerecordVoice key={rerecording} id={rerecording} /> : selected === "clone" || selected === "design" ? <VoiceWorkshop key={selected} mode={selected} /> : <Dubbing />}
     </>
   );
 }

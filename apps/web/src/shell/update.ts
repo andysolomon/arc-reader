@@ -6,11 +6,13 @@ import { Update } from "foldkit";
 import { modifyFields } from "foldkit/struct";
 import type { Url } from "foldkit/url";
 import type { MicService } from "@readaloud/practice/mic";
+import type { DictationMicService } from "../studio/transcribe/commands";
 import type * as AuthModel from "../auth/model";
 import * as Auth from "../auth/update";
 import type * as PracticeModel from "../practice/model";
 import * as Practice from "../practice/update";
 import type * as StudioModel from "../studio/model";
+import { toolOf } from "../studio/tools";
 import * as Studio from "../studio/update";
 import {
   ApplyTheme, ChooseAudioLimit, CycleTheme, FocusLibrarySearch, ImportShared, Load, LoadPractice, LoadVoices, NavigateTo, RefreshLibrary,
@@ -19,7 +21,7 @@ import {
 import { Message, type Flags, type Model, type PlayerAction, type Shortcut } from "./model";
 import { isAuth, isLibrary, isPage, isPractice, isShare, isStudio } from "./routes";
 
-type Return = Update.Return<Model, Message, MicService>;
+type Return = Update.Return<Model, Message, MicService | DictationMicService>;
 
 /** How long a note about saved audio stays up. */
 const AUDIO_NOTICE_MS = 6000;
@@ -89,11 +91,15 @@ function arrive(model: Model, url: Url): Return {
     practice: (practice) => (isPractice(pathname) ? practice : Option.none()),
     // Sign-in starts from the address already given; it has nothing to load.
     auth: (auth) => (!isAuth(pathname) ? Option.none() : Option.isSome(auth) ? auth : Option.some(Auth.init({ email: model.world.email ?? "", builtInProxy: model.world.builtInProxy }).model)),
-    studio: (studio) => (isStudio(pathname) ? studio : Option.none()),
+    studio: (studio) => {
+      if (!isStudio(pathname) || Option.isNone(studio)) return isStudio(pathname) ? studio : Option.none();
+      const reflected = Studio.reflectTool(studio.value, toolOf(pathname));
+      return reflected === studio.value ? studio : Option.some(reflected);
+    },
   });
   // Studio asks VoiceStudio what it is ready for as it opens.
   const studio = isStudio(pathname) && Option.isNone(next.studio)
-    ? Update.foldChildInit(Studio.init({ touch: model.touch }), { toParentModel: (opened: StudioModel.Model) => modifyFields(next, { studio: () => Option.some(opened) }), toParentMessage: toStudio })
+    ? Update.foldChildInit(Studio.init({ touch: model.touch, tool: toolOf(pathname) }), { toParentModel: (opened: StudioModel.Model) => modifyFields(next, { studio: () => Option.some(opened) }), toParentMessage: toStudio })
     : { model: next, commands: [] };
   const moved = pathname !== model.pathname;
   return {
