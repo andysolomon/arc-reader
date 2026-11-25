@@ -2,10 +2,12 @@
  * MODEL and MESSAGES for the Settings page, a child program of the Foldkit shell. The settings
  * themselves stay in the React app's settings store, which every screen reads; the page keeps a
  * copy of what it shows (`stores`) and changes it only through Commands. Storage and API usage
- * are still React, drawn into slots the page leaves for them.
+ * are child programs of their own (storage/, usage/).
  */
 import { Schema } from "effect";
 import { defineMessageUnion } from "foldkit/message";
+import * as Storage from "./storage/model";
+import * as Usage from "./usage/model";
 import { PortraitVoice } from "../studio/rerecord/model";
 
 /** The three provider keys this ReadAloud server can hold. */
@@ -81,6 +83,8 @@ export const Model = Schema.Struct({
   engineBusy: Schema.Boolean,
   /** The API key was just copied; the button says so for a moment. */
   copied: Schema.Boolean,
+  storage: Storage.Model,
+  usage: Usage.Model,
 });
 export type Model = typeof Model.Type;
 
@@ -118,7 +122,8 @@ export const Message = defineMessageUnion({
   CompletedShowDocs: {},
   CompletedToast: {},
 
-  // Mounts
-  MountedSlot: {},
+  // The sections with programs of their own
+  GotStorageMessage: { message: Storage.Message },
+  GotUsageMessage: { message: Usage.Message },
 });
 export type Message = typeof Message.Type;

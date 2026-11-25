@@ -5,7 +5,7 @@
  * it is on the page, and one React root (react/islands.tsx) draws into each through a portal.
  */
 
-export type Slot = "page" | "sidebar" | "player" | "pull" | "settings-storage" | "settings-usage";
+export type Slot = "page" | "sidebar" | "player" | "pull";
 
 export type Slots = Readonly<Partial<Record<Slot, HTMLElement>>>;
 

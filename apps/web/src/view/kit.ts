@@ -98,11 +98,11 @@ const FOCUSABLE = 'a[href],button:not([disabled]),input,textarea,select,[tabinde
  * packages/ui's Dialog, for the dialog inside `element`: the focus goes to its first control,
  * Tab stays inside, and the returned function gives the focus back to where it was.
  */
-export function holdFocus(element: Element): () => void {
+export function holdFocus(element: Element, { initialFocus = "first" }: { initialFocus?: "first" | "dialog" } = {}): () => void {
   const dialog = element.querySelector<HTMLElement>('[role="dialog"]');
   const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const focusables = () => Array.from(dialog?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
-  (focusables()[0] ?? dialog)?.focus();
+  (initialFocus === "dialog" ? dialog : focusables()[0] ?? dialog)?.focus();
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== "Tab") return;
     const all = focusables();
@@ -114,3 +114,31 @@ export function holdFocus(element: Element): () => void {
   document.addEventListener("keydown", onKey, true);
   return () => { document.removeEventListener("keydown", onKey, true); before?.focus(); };
 }
+
+/**
+ * packages/ui's Dialog: a backdrop (marked with `backdrop`, so a click on it can close the dialog)
+ * around a labelled panel with its title and hint. Pair it with a Mount that calls `holdFocus`
+ * and a Subscription for Escape and the backdrop.
+ */
+export const dialog = <M>(h: HtmlBuilder<M>, { title, hint = "Esc to close", backdrop, attrs = [], className }: { title: string; hint?: string; backdrop: string; attrs?: ReadonlyArray<Attribute<M> | ChildAttribute>; className?: string }, children: Children): Html =>
+  h.div([h.Class("fixed inset-0 z-40 grid place-items-center bg-black/40 animate-fadein"), h.DataAttribute(backdrop, ""), ...attrs], [
+    h.div([
+      h.Role("dialog"), h.AriaModal(true), h.AriaLabel(title), h.Tabindex(-1),
+      h.Class(cn("flex w-[min(520px,calc(100%-48px))] flex-col gap-4 rounded-card border border-line bg-bg2 p-6 shadow-overlay animate-rise outline-none", className)),
+    ], [
+      h.div([h.Class("flex items-center justify-between")], [h.div([h.Class("font-serif text-[20px]")], [title]), h.span([h.Class("text-[12px] text-fg2")], [hint])]),
+      ...children,
+    ]),
+  ]);
+
+/** packages/ui's ProgressBar: a share of 1, or null while the amount isn't known. */
+export const progressBar = <M>(h: HtmlBuilder<M>, value: number | null, label: string): Html => {
+  const v = value === null ? null : Math.max(0, Math.min(1, value || 0));
+  return h.div([
+    h.Role("progressbar"), h.AriaLabel(label),
+    ...(v === null ? [] : [h.AriaValuemin(0), h.AriaValuemax(100), h.AriaValuenow(Math.floor(v * 100))]),
+    h.Class("relative h-1.5 overflow-hidden rounded-pill bg-bg3"),
+  ], [v === null
+    ? h.div([h.Class("absolute inset-y-0 left-0 w-2/5 animate-sweep rounded-pill bg-accent motion-reduce:w-full motion-reduce:animate-none motion-reduce:opacity-40")], [])
+    : h.div([h.Class("h-full rounded-pill bg-accent transition-[width] duration-slow ease-out"), h.Style({ width: `${v * 100}%` })], [])]);
+};

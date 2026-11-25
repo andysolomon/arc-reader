@@ -1,15 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { BookHeadphones, Check, FileArchive, FolderOpen, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { BookHeadphones, Check, FileArchive, Trash2 } from "lucide-react";
 import { Button, Dialog, ProgressBar, Segmented, cn } from "@readaloud/ui";
 import { voiceIdOfKeyPart } from "../engine/voiceRevisions";
 import { audioCache, type DocRecord } from "../lib/db";
-import { backupSummary, buildBackup, importBackup, offloadKeys, openBackup, planImport, safeName, type BackupSummary, type ImportPlan, type OpenedBackup } from "../lib/audioBackup";
+import { backupSummary, buildBackup, offloadKeys, safeName, type BackupSummary } from "../lib/audioBackup";
 import { aacEncoding, audiobookChapters, audiobookVoices, makeAudiobook, type BookVoice } from "../lib/audiobook";
-import { audioLimitFor } from "../lib/audioLimit";
 import { saveFile, type Saved } from "../lib/saveFile";
-import { deviceStorage, formatBytes } from "../lib/storage";
+import { formatBytes } from "../lib/storage";
 import { useLibrary } from "../state/library";
-import { useSettings } from "../state/settings";
 import { getVoice } from "../state/voices";
 import { toast } from "../state/toast";
 
@@ -219,118 +217,6 @@ export function ExportAudioDialog({ title, author, album, documents, onClose }: 
       )}
       <div className="flex justify-end">
         <Button onClick={close}>{backup?.saved || book?.saved || removed !== null ? "Done" : "Close"}</Button>
-      </div>
-    </Dialog>
-  );
-}
-
-/** Settings → Storage: load a backup's audio onto this device, and the documents the library is missing. */
-export function ImportAudio() {
-  const input = useRef<HTMLInputElement>(null);
-  const [opened, setOpened] = useState<{ backup: OpenedBackup; plan: ImportPlan } | null>(null);
-  const [reading, setReading] = useState(false);
-
-  const choose = async (file: File | undefined) => {
-    if (!file) return;
-    setReading(true);
-    try {
-      const backup = await openBackup(file);
-      setOpened({ backup, plan: await planImport(backup) });
-    } catch (error) {
-      toast((error as Error).message);
-    } finally {
-      setReading(false);
-      if (input.current) input.current.value = "";
-    }
-  };
-
-  return (
-    <>
-      <input ref={input} type="file" accept=".zip,application/zip" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => void choose(e.target.files?.[0])} />
-      <Button loading={reading} leading={<FolderOpen size={15} />} onClick={() => input.current?.click()} className="bg-bg">Choose file</Button>
-      {opened && <ImportDialog backup={opened.backup} plan={opened.plan} onClose={() => setOpened(null)} />}
-    </>
-  );
-}
-
-function ImportDialog({ backup, plan, onClose }: { backup: OpenedBackup; plan: ImportPlan; onClose: () => void }) {
-  const [addDocuments, setAddDocuments] = useState(true);
-  const [room, setRoom] = useState<{ used: number; limit: number } | null>(null);
-  const [work, setWork] = useState<Work | null>(null);
-  const control = useRef<AbortController | null>(null);
-  const choice = useSettings((s) => s.audioLimit);
-  const { manifest } = backup;
-  const voices = useMemo(() => [...new Set(Object.values(manifest.voices))], [manifest]);
-
-  useEffect(() => {
-    let live = true;
-    void Promise.all([audioCache.usage(), deviceStorage()]).then(([usage, storage]) => {
-      if (live) setRoom({ used: usage.bytes, limit: audioLimitFor(storage.allowed, choice) });
-    }).catch(() => {});
-    return () => { live = false; control.current?.abort(); };
-  }, [choice]);
-
-  // Audio loaded counts against the amount this device keeps, like audio made here.
-  const tooBig = !!room && plan.bytes > room.limit;
-  const crowded = !!room && !tooBig && room.used + plan.bytes > room.limit;
-  const nothingNew = plan.clips.length === 0 && plan.documents.length === 0;
-
-  const load = async () => {
-    control.current = new AbortController();
-    setWork({ done: 0, total: plan.clips.length });
-    try {
-      const done = await importBackup(backup, plan, { documents: addDocuments, signal: control.current.signal, onProgress: (d, total) => setWork({ done: d, total }) });
-      void useLibrary.getState().refresh();
-      const parts = [
-        done.clips ? `Loaded ${plural(done.clips, "passage")} · ${formatBytes(done.bytes)}` : "No new audio loaded",
-        ...(done.documents ? [`added ${plural(done.documents, "document")}`] : []),
-        ...(done.damaged ? [`${plural(done.damaged, "damaged passage")} skipped`] : []),
-      ];
-      toast(parts.join(" · "), 6000);
-      onClose();
-    } catch (error) {
-      if (aborted(error)) toast("Stopped loading. The audio loaded so far stays.");
-      else if ((error as Error)?.name === "QuotaExceededError") toast("This device ran out of space. The audio loaded so far stays.", 6000);
-      else toast(`Couldn’t load the audio. ${(error as Error).message}`);
-      void useLibrary.getState().refresh();
-      setWork(null);
-    }
-  };
-
-  return (
-    <Dialog open onClose={() => { if (!work) onClose(); }} title="Load audio" initialFocus="dialog" className="max-h-[calc(100dvh-48px)] overflow-y-auto">
-      <div className="min-w-0">
-        <div className="truncate text-[15px] text-fg">{manifest.title}</div>
-        <div className="text-[13px] text-fg2">
-          {[voices.join(", "), plural(manifest.clips.length, "passage"), manifest.createdAt ? `saved ${new Date(manifest.createdAt).toLocaleDateString()}` : ""].filter(Boolean).join(" · ")}
-        </div>
-      </div>
-      <dl className="m-0 divide-y divide-line border-y border-line text-[13px]">
-        <div className="flex justify-between gap-3 py-2"><dt className="text-fg2">New to this device</dt><dd className="m-0 tabular-nums text-fg">{plural(plan.clips.length, "passage")} · {formatBytes(plan.bytes)}</dd></div>
-        {plan.present > 0 && <div className="flex justify-between gap-3 py-2"><dt className="text-fg2">Already here</dt><dd className="m-0 tabular-nums text-fg">{plural(plan.present, "passage")}</dd></div>}
-        {plan.known > 0 && <div className="flex justify-between gap-3 py-2"><dt className="text-fg2">In your library</dt><dd className="m-0 tabular-nums text-fg">{plural(plan.known, "document")}</dd></div>}
-      </dl>
-      {plan.documents.length > 0 && (
-        <label className="flex cursor-pointer items-start gap-3 text-sm">
-          <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-[var(--accent)]" checked={addDocuments} disabled={!!work} onChange={(e) => setAddDocuments(e.target.checked)} />
-          <span>Add the {plan.documents.length === 1 ? "document" : `${plan.documents.length} documents`} your library doesn’t have <span className="text-fg2">({plan.documents.slice(0, 2).map((d) => `“${d.title}”`).join(", ")}{plan.documents.length > 2 ? ", …" : ""})</span></span>
-        </label>
-      )}
-      {tooBig && <p className="m-0 text-[13px] text-danger">This is more than the {formatBytes(room!.limit)} of audio this device keeps. Raise “Keep up to” above it first.</p>}
-      {crowded && <p className="m-0 text-[13px] text-fg2">To stay under {formatBytes(room!.limit)}, about {formatBytes(room!.used + plan.bytes - room!.limit)} of the oldest audio on this device is removed.</p>}
-      {nothingNew && <p className="m-0 text-[13px] text-fg2">Everything in this file is already on this device.</p>}
-      {work && (
-        <div className="flex flex-col gap-1.5">
-          <ProgressBar value={work.total ? work.done / work.total : null} label="Loading audio" />
-          <div className="flex items-center justify-between gap-3 text-[12px] tabular-nums text-fg2">
-            <span>{work.done.toLocaleString()} of {plural(work.total, "passage")}</span>
-            <Button size="sm" variant="ghost" onClick={() => control.current?.abort()}>Stop</Button>
-          </div>
-        </div>
-      )}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button onClick={onClose} disabled={!!work}>Cancel</Button>
-        <Button variant="primary" disabled={!!work || tooBig || nothingNew || (plan.clips.length === 0 && !addDocuments)} onClick={() => void load()}>Load audio</Button>
       </div>
     </Dialog>
   );

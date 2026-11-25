@@ -8,7 +8,7 @@ import { describe, expect, test } from "vitest";
 import { SaveKey, SelectEngine, SetSetting } from "./commands";
 import { Message, type Model, type Stores } from "./model";
 import { init, update } from "./update";
-import { SettingsSlot, view } from "./view";
+import { view } from "./view";
 
 const STORES: Stores = {
   abilities: { openai: false, speechApi: true, bundled: false },
@@ -26,12 +26,9 @@ const STORES: Stores = {
 };
 const open = (stores: Partial<Stores> = {}): Model => update(init().model, Message.ChangedStores({ stores: { ...STORES, ...stores } })).model;
 
-/** Every slot the page lends React. */
-const lent = [Scene.Mount.resolve(SettingsSlot({ slot: "settings-storage" }), Message.MountedSlot()), Scene.Mount.resolve(SettingsSlot({ slot: "settings-usage" }), Message.MountedSlot())];
-
 describe("update", () => {
-  test("opening asks for the keys and the docs list; nothing shows until the stores arrive", () => {
-    expect(init().commands?.map((command) => command.name)).toEqual(["LoadProviderKeys", "ShowDocs"]);
+  test("opening asks for the keys and the docs list, and measures storage; nothing shows until the stores arrive", () => {
+    expect(init().commands?.map((command) => command.name)).toEqual(["LoadProviderKeys", "ShowDocs", "MeasureStorage"]);
     expect(Option.isNone(init().model.stores)).toBe(true);
   });
 
@@ -70,7 +67,6 @@ describe("update", () => {
 describe("view", () => {
   test("themes, the controls, a configured key, an unconfigured one, and the hidden sections", () => {
     Scene.scene({ update, view }, Scene.given(open()),
-      ...lent,
       Scene.expect(Scene.role("heading", { name: "Settings" })).toExist(),
       Scene.expect(Scene.role("radio", { name: "Capsule" })).toHaveAttr("aria-checked", "true"),
       Scene.expect(Scene.role("switch", { name: "Browser voice only" })).toHaveAttr("aria-checked", "false"),
@@ -80,6 +76,8 @@ describe("view", () => {
       Scene.expect(Scene.role("group", { name: "Saved-voice engine" })).toExist(),
       Scene.expect(Scene.label("Speech server address")).toBeAbsent(),
       Scene.expect(Scene.role("link", { name: "Set up the Linux client" })).toHaveAttr("href", "/linux"),
+      Scene.expect(Scene.role("region", { name: "Storage" })).toExist(),
+      Scene.expect(Scene.role("region", { name: "API usage and spending" })).toExist(),
       Scene.click(Scene.role("switch", { name: "Covers" })),
       Scene.Command.resolve(SetSetting, Message.CompletedSetting()),
     );

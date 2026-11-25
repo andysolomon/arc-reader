@@ -1,10 +1,9 @@
 /**
  * VIEW: the Settings page, a pure function of the Model. Markup and classes are the React page's
  * (routes/Settings.tsx, components/LlmKeyField.tsx and packages/ui's controls before the move).
- * Storage and API usage are still React: the page lends them a slot each.
+ * Storage and API usage are child programs, embedded with `h.submodel`.
  */
-import { Effect, Option, Schema } from "effect";
-import { Mount } from "foldkit";
+import { Option } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import { defineView } from "foldkit/submodel";
 import { Check, ChevronRight, Copy } from "lucide";
@@ -15,25 +14,15 @@ import { LOCAL_ENGINE } from "../engine/types";
 import { CATEGORIES } from "../lib/category";
 import { DOC_LINKS, DOCS_SECTION, docUrl } from "../lib/docs";
 import { SUMMARY_MODELS } from "../lib/summary";
-import { lend } from "../shell/islands";
 import { button, cn, icon } from "../view/kit";
 import { voiceAvatar } from "../view/voicePortrait";
 import { voiceSourceBadge } from "../view/voices";
 import { PROVIDER_NAMES } from "./commands";
 import { Message, type Model, type Provider, type SettingKey, type Stores } from "./model";
+import { view as storageView } from "./storage/view";
+import { view as usageView } from "./usage/view";
 
 type H = HtmlBuilder<Message>;
-
-/** Lend a slot to React for as long as the page shows it. */
-export const SettingsSlot = Mount.define("SettingsSlot", {
-  args: { slot: Schema.Literals(["settings-storage", "settings-usage"]) },
-  messages: [Message.MountedSlot],
-  execute: ({ element, slot }) =>
-    Effect.gen(function* () {
-      yield* Effect.acquireRelease(Effect.sync(() => lend(slot, element as HTMLElement)), (giveBack) => Effect.sync(giveBack));
-      return Message.MountedSlot();
-    }),
-});
 
 const set = (key: SettingKey, value: string | number | boolean) => Message.ChangedSetting({ key, value });
 
@@ -219,9 +208,6 @@ const engine = (model: Model, stores: Stores, h: H): Html => {
   ]);
 };
 
-/** A slot React fills, laid out as the section's child. */
-const slot = (h: H, name: "settings-storage" | "settings-usage"): Html => h.keyed("div")(name, [h.Class("contents"), h.OnMount(SettingsSlot({ slot: name }))], []);
-
 const apiKey = (model: Model, stores: Stores, h: H): Html => {
   const key = stores.values.apiKey;
   return section(h, "API key · Linux client", [
@@ -268,8 +254,8 @@ export const view = defineView<Model, Message>((model, h): Html => {
         ...keys(model, stores, h),
         ...(stores.abilities.bundled ? [speechServer(model, h)] : []),
         engine(model, stores, h),
-        section(h, "Storage", [slot(h, "settings-storage")]),
-        section(h, "API usage & spending", [slot(h, "settings-usage")]),
+        section(h, "Storage", [h.submodel({ slotId: "storage", model: model.storage, view: storageView, toParentMessage: (message) => Message.GotStorageMessage({ message }) })]),
+        section(h, "API usage & spending", [h.submodel({ slotId: "usage", model: model.usage, view: usageView, toParentMessage: (message) => Message.GotUsageMessage({ message }) })]),
         apiKey(model, stores, h),
         shortcuts(h),
         // The server serves the docs (vite.docs.ts); the bundled iOS app has none.

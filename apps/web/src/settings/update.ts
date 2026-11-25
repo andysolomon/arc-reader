@@ -2,20 +2,45 @@
  * UPDATE and INIT for the Settings page. Pure: what it wants done comes back as a Command.
  */
 import { Option } from "effect";
-import type { Update } from "foldkit";
+import { Command, Update } from "foldkit";
 import { modifyFields } from "foldkit/struct";
 import { normalizeSpeechServer } from "../lib/speechServer";
 import { CopyKey, LoadKeys, Navigate, RemoveKey, ResetCopiedLater, SaveKey, SelectEngine, SetSetting, ShowDocs, Toast } from "./commands";
 import { Message, type KeyForm, type Model, type Provider } from "./model";
+import type * as StorageModel from "./storage/model";
+import * as Storage from "./storage/update";
+import type * as UsageModel from "./usage/model";
+import * as Usage from "./usage/update";
 
 type Return = Update.Return<Model, Message>;
 
 const CLOSED: KeyForm = { editing: false, draft: "", busy: false, error: "" };
 
-/** Opening asks the server which keys it holds, and brings the docs list into view when the link back asked for it. */
-export const init = (): Update.Return<Model, Message> => ({
-  model: { stores: Option.none(), forms: { llm: CLOSED, jev: CLOSED, gemini: CLOSED }, speechServerDraft: "", speechKeyDraft: "", engineBusy: false, copied: false },
-  commands: [LoadKeys(), ShowDocs()],
+const toStorage = (message: StorageModel.Message) => Message.GotStorageMessage({ message });
+const toUsage = (message: UsageModel.Message) => Message.GotUsageMessage({ message });
+
+/** Opening asks the server which keys it holds, brings the docs list into view when the link back asked for it, and measures storage. */
+export const init = (): Update.Return<Model, Message> => {
+  const storage = Storage.init();
+  const model: Model = {
+    stores: Option.none(), forms: { llm: CLOSED, jev: CLOSED, gemini: CLOSED }, speechServerDraft: "", speechKeyDraft: "", engineBusy: false, copied: false,
+    storage: storage.model, usage: Usage.init(),
+  };
+  return { model, commands: [LoadKeys(), ShowDocs(), ...(storage.commands ?? []).map((command) => Command.mapMessage(command, toStorage))] };
+};
+
+const foldStorage = Update.foldChild({
+  update: Storage.update,
+  read: (model: Model) => Option.some(model.storage),
+  write: (model: Model, storage: StorageModel.Model) => modifyFields(model, { storage: () => storage }),
+  toParentMessage: toStorage,
+});
+
+const foldUsage = Update.foldChild({
+  update: Usage.update,
+  read: (model: Model) => Option.some(model.usage),
+  write: (model: Model, usage: UsageModel.Model) => modifyFields(model, { usage: () => usage }),
+  toParentMessage: toUsage,
 });
 
 const form = (model: Model, provider: Provider, change: (form: KeyForm) => KeyForm): Model =>
@@ -86,5 +111,6 @@ export const update = (model: Model, message: Message): Return =>
     CompletedLoadKeys: () => ({ model }),
     CompletedShowDocs: () => ({ model }),
     CompletedToast: () => ({ model }),
-    MountedSlot: () => ({ model }),
+    GotStorageMessage: ({ message }) => foldStorage(model, message),
+    GotUsageMessage: ({ message }) => foldUsage(model, message),
   });
