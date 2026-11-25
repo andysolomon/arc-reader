@@ -95,7 +95,7 @@ describe("in the shell", () => {
     builtInProxy: true, speechApi: true, audioLimit: 1, libraryCount: 0, docId: null, playing: false, speed: 1, voiceName: "Easton",
     focus: false, menuOpen: false, shortcutsOpen: false, offline: false, preparing: null, preparationError: null, speechError: null, reconnecting: false, toast: null,
   } as const;
-  const shell: ShellModel = { pathname: "/library", breakpoint: "sm", world, practice: Option.none(), auth: Option.none(), studio: Option.none(), linux: Option.none(), touch: false };
+  const shell: ShellModel = { pathname: "/library", breakpoint: "sm", world, practice: Option.none(), auth: Option.none(), studio: Option.none(), linux: Option.none(), settings: Option.none(), touch: false };
 
   test("opens with the address already given, and is let go on leaving", () => {
     const opened = shellUpdate(shell, { _tag: "ChangedUrl", url: url("/auth") }).model;

@@ -12,6 +12,7 @@ import { audioNoticeMessage } from "../lib/storage";
 import { startCoverSync } from "../state/covers";
 import * as Linux from "../linux/subscriptions";
 import * as Practice from "../practice/subscriptions";
+import * as Settings from "../settings/subscriptions";
 import * as Studio from "../studio/subscriptions";
 import { listening } from "./listen";
 import { Message, type Breakpoint, type Model } from "./model";
@@ -122,7 +123,9 @@ const studio = Subscription.lift(Studio.subscriptions)<Model, Message>({ read: (
 
 const linux = Subscription.lift(Linux.subscriptions)<Model, Message>({ read: (model) => model.linux, toParentMessage: (message) => Message.GotLinuxMessage({ message }) });
 
-export const subscriptions = Subscription.aggregate(shell, practice, studio, linux);
+const settings = Subscription.lift(Settings.subscriptions)<Model, Message>({ read: (model) => model.settings, toParentMessage: (message) => Message.GotSettingsMessage({ message }) });
+
+export const subscriptions = Subscription.aggregate(shell, practice, studio, linux, settings);
 
 /** The microphone, while Practice or Dictate holds it. Leaving the page lets it go. */
 export const managedResources = ManagedResource.aggregate(

@@ -13,6 +13,7 @@ import { UrlRequest } from "foldkit/navigation";
 import { Url } from "foldkit/url";
 import * as Auth from "../auth/model";
 import * as Linux from "../linux/model";
+import * as Settings from "../settings/model";
 import * as Practice from "../practice/model";
 import * as Studio from "../studio/model";
 
@@ -81,6 +82,8 @@ export const Model = Schema.Struct({
   studio: Schema.Option(Studio.Model),
   /** The Linux page, while it is open. */
   linux: Schema.Option(Linux.Model),
+  /** The Settings page, while it is open. */
+  settings: Schema.Option(Settings.Model),
   /** A touch screen gets bigger buttons. */
   touch: Schema.Boolean,
 });
@@ -134,5 +137,6 @@ export const Message = defineMessageUnion({
   GotAuthMessage: { message: Auth.Message },
   GotStudioMessage: { message: Studio.Message },
   GotLinuxMessage: { message: Linux.Message },
+  GotSettingsMessage: { message: Settings.Message },
 });
 export type Message = typeof Message.Type;
