@@ -11,7 +11,7 @@ export const toolOf = (pathname: string) => {
 };
 
 /** The tools drawn by the Foldkit frame; the rest are still React. */
-export const isFoldkitTool = (tool: string) => tool === "transcribe" || tool === "dictate" || tool === "clone" || tool === "design";
+export const isFoldkitTool = (tool: string) => tool !== "gallery";
 
 export const isTranscribeTool = (tool: string) => tool === "transcribe" || tool === "dictate";
 

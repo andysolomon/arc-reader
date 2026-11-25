@@ -6,6 +6,7 @@
 import { Schema } from "effect";
 import { defineMessageUnion } from "foldkit/message";
 import { defineTaggedUnion } from "foldkit/schema";
+import * as Dub from "./dub/model";
 import * as Rerecord from "./rerecord/model";
 import * as Terms from "./terms/model";
 import * as Workshop from "./workshop/model";
@@ -35,6 +36,8 @@ export const Model = Schema.Struct({
   rerecord: Schema.Option(Rerecord.Model),
   /** Clone or Design, while one is open (Clone without a voice to re-record). */
   workshop: Schema.Option(Workshop.Model),
+  /** Dub, while it is open. */
+  dub: Schema.Option(Dub.Model),
 });
 export type Model = typeof Model.Type;
 
@@ -53,6 +56,7 @@ export const Message = defineMessageUnion({
   GotTermsMessage: { message: Terms.Message },
   GotRerecordMessage: { message: Rerecord.Message },
   GotWorkshopMessage: { message: Workshop.Message },
+  GotDubMessage: { message: Dub.Message },
 
   // Commands
   SucceededCheckReadiness: { asked: Schema.Number, checks: Schema.Array(Check) },

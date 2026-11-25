@@ -20,7 +20,6 @@ import { LibraryPage } from "../../routes/Library";
 import { LinuxPage } from "../../routes/Linux";
 import { Reader } from "../../routes/Reader";
 import { SettingsPage } from "../../routes/Settings";
-import { Dubbing } from "../../components/studio/Dubbing";
 import { VoiceGallery } from "../../components/studio/VoiceGallery";
 import { isFoldkitTool, toolOf } from "../../studio/tools";
 import { VoicesPage } from "../../routes/Voices";
@@ -55,13 +54,13 @@ function Pages() {
   );
 }
 
-/** The selected Studio tool, under the shell's Studio frame. Every other tool, and the model terms, are the frame's own. */
+/** The voice gallery, under the shell's Studio frame: Studio's last React tool. */
 function StudioTool() {
   const { tool } = useParams();
   const selected = toolOf(`/studio/${tool ?? ""}`);
   return (
     <>
-      {isFoldkitTool(selected) ? null : selected === "gallery" ? <VoiceGallery /> : <Dubbing />}
+      {isFoldkitTool(selected) ? null : <VoiceGallery />}
     </>
   );
 }
