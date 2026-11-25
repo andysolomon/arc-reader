@@ -46,7 +46,7 @@ export const HoldShortcuts = Mount.define("HoldShortcuts", {
 });
 
 /** An element React draws into. It takes no room of its own: what React draws is laid out as the frame's child. */
-const island = (h: H, slot: Exclude<Slot, "settings-storage" | "settings-usage">, attributes: Parameters<H["div"]>[0] = []): Html =>
+const island = (h: H, slot: Slot, attributes: Parameters<H["div"]>[0] = []): Html =>
   h.keyed("div")(`island-${slot}`, [h.Class("contents"), ...attributes, h.OnMount(Island({ slot }))], []);
 
 // Icons ----------------------------------------------------------------------------------------

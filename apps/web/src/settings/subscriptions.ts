@@ -1,7 +1,9 @@
 /**
  * SUBSCRIPTIONS for the Settings page: the shared stores it shows (settings, voices, the player,
- * the three key stores, portrait pictures), copied in whenever they change.
+ * the three key stores, portrait pictures), copied in whenever they change; and those of the
+ * Storage and API usage sections.
  */
+import { Option } from "effect";
 import { Subscription } from "foldkit";
 import { getTheme, systemTheme } from "@readaloud/tokens";
 import { voiceAvatarIdentity } from "@readaloud/ui/portraits";
@@ -14,6 +16,8 @@ import { usePlayer } from "../state/player";
 import { useSettings } from "../state/settings";
 import { getVoice, useVoices } from "../state/voices";
 import { Message, type Model, type Stores } from "./model";
+import * as Storage from "./storage/subscriptions";
+import * as Usage from "./usage/subscriptions";
 
 export function readStores(): Stores {
   const s = useSettings.getState();
@@ -36,7 +40,7 @@ export function readStores(): Stores {
   };
 }
 
-export const subscriptions = Subscription.make<Model, Message>()(() => ({
+const page = Subscription.make<Model, Message>()(() => ({
   settingsStores: Subscription.persistentEntry(listening<Message>((emit) => {
     let last = "";
     const check = () => {
@@ -51,3 +55,9 @@ export const subscriptions = Subscription.make<Model, Message>()(() => ({
     return () => { for (const stop of stops) stop(); };
   })),
 }));
+
+export const subscriptions = Subscription.aggregate(
+  page,
+  Subscription.lift(Storage.subscriptions)<Model, Message>({ read: (model) => Option.some(model.storage), toParentMessage: (message) => Message.GotStorageMessage({ message }) }),
+  Subscription.lift(Usage.subscriptions)<Model, Message>({ read: (model) => Option.some(model.usage), toParentMessage: (message) => Message.GotUsageMessage({ message }) }),
+);

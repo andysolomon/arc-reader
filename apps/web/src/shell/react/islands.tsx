@@ -18,8 +18,6 @@ import { ClipboardImportContext, useClipboardImportController } from "../../hook
 import { Compose } from "../../routes/Compose";
 import { LibraryPage } from "../../routes/Library";
 import { Reader } from "../../routes/Reader";
-import { ApiUsage } from "../../components/ApiUsage";
-import { StorageSettings } from "../../components/StorageSettings";
 import { VoicesPage } from "../../routes/Voices";
 import { useLinkToasts } from "../../state/links";
 import * as history from "../history";
@@ -66,8 +64,6 @@ function Slots({ slots }: { slots: islands.Slots }) {
       {into("pull", <PullToRefresh target={pullTarget} />)}
       {into("sidebar", <SidebarLibrary />)}
       {into("page", <Pages />)}
-      {into("settings-storage", <StorageSettings />)}
-      {into("settings-usage", <ApiUsage />)}
       {into("player", <PlayerHost />)}
     </ClipboardImportContext.Provider>
   );
