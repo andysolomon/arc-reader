@@ -5,15 +5,18 @@ import { Option } from "effect";
 import { Update } from "foldkit";
 import { modifyFields } from "foldkit/struct";
 import { CheckReadiness } from "./commands";
+import type { RerecordMicService } from "./rerecord/commands";
+import type * as RerecordModel from "./rerecord/model";
+import * as Rerecord from "./rerecord/update";
 import type { DictationMicService } from "./transcribe/commands";
 import { Message, Readiness, type Flags, type Model } from "./model";
-import { isFoldkitTool } from "./tools";
+import { isFoldkitTool, rerecordingOf } from "./tools";
 import type * as TermsModel from "./terms/model";
 import * as Terms from "./terms/update";
 import type * as TranscribeModel from "./transcribe/model";
 import * as Transcribe from "./transcribe/update";
 
-type Return = Update.Return<Model, Message, DictationMicService>;
+type Return = Update.Return<Model, Message, DictationMicService | RerecordMicService>;
 
 /** Transcribe and Dictate start afresh each time one opens, and are let go when another tool does. */
 const toolFor = (current: Model["tool"], tool: string): Model["tool"] => {
@@ -24,13 +27,16 @@ const toolFor = (current: Model["tool"], tool: string): Model["tool"] => {
 
 const toTerms = (message: TermsModel.Message) => Message.GotTermsMessage({ message });
 
+const toRerecord = (message: RerecordModel.Message) => Message.GotRerecordMessage({ message });
+
 /** Opening Studio asks VoiceStudio what it is ready for, and which model terms still need accepting. */
-export function init({ touch, tool }: Flags): Return {
+export function init({ touch, tool, search }: Flags): Return {
   const started = Update.foldChildInit(Terms.init(), {
-    toParentModel: (terms: TermsModel.Model): Model => ({ readiness: Readiness.Checking({ asked: 1 }), touch, terms, tool: toolFor(Option.none(), tool) }),
+    toParentModel: (terms: TermsModel.Model): Model => ({ readiness: Readiness.Checking({ asked: 1 }), touch, terms, tool: toolFor(Option.none(), tool), rerecord: Option.none() }),
     toParentMessage: toTerms,
   });
-  return { model: started.model, commands: [CheckReadiness({ asked: 1 }), ...(started.commands ?? [])] };
+  const opened = reflectTool(started.model, tool, search);
+  return { model: opened.model, commands: [CheckReadiness({ asked: 1 }), ...(started.commands ?? []), ...(opened.commands ?? [])] };
 }
 
 const foldTerms = Update.foldChild({
@@ -40,11 +46,28 @@ const foldTerms = Update.foldChild({
   toParentMessage: toTerms,
 });
 
-/** Studio follows the page to another tool. */
-export const reflectTool = (model: Model, tool: string): Model => {
-  const next = toolFor(model.tool, tool);
-  return next === model.tool ? model : modifyFields(model, { tool: () => next });
-};
+/**
+ * Studio follows the page to another tool: a Foldkit tool starts afresh as it opens, keeps its
+ * state while the page stays on it, and is let go when the page leaves it.
+ */
+export function reflectTool(model: Model, tool: string, search: string): Return {
+  const transcribe = toolFor(model.tool, tool);
+  const withTool = transcribe === model.tool ? model : modifyFields(model, { tool: () => transcribe });
+  const voice = rerecordingOf(tool, search);
+  if (voice === null) return { model: Option.isNone(withTool.rerecord) ? withTool : modifyFields(withTool, { rerecord: () => Option.none() }) };
+  if (Option.isSome(withTool.rerecord) && withTool.rerecord.value.id === voice) return { model: withTool };
+  return Update.foldChildInit(Rerecord.init(voice), {
+    toParentModel: (rerecord: RerecordModel.Model) => modifyFields(withTool, { rerecord: () => Option.some(rerecord) }),
+    toParentMessage: toRerecord,
+  });
+}
+
+const foldRerecord = Update.foldChild({
+  update: Rerecord.update,
+  read: (model: Model) => model.rerecord,
+  write: (model: Model, rerecord: RerecordModel.Model) => modifyFields(model, { rerecord: () => Option.some(rerecord) }),
+  toParentMessage: toRerecord,
+});
 
 const foldTranscribe = Update.foldChild({
   update: Transcribe.update,
@@ -70,4 +93,5 @@ export const update = (model: Model, message: Message): Return =>
     MountedToolSlot: () => ({ model }),
     GotTranscribeMessage: ({ message }) => foldTranscribe(model, message),
     GotTermsMessage: ({ message }) => foldTerms(model, message),
+    GotRerecordMessage: ({ message }) => foldRerecord(model, message),
   });

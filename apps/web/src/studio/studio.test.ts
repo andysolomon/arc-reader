@@ -19,7 +19,7 @@ const TERMS = { ...termsInit().model, loading: { _tag: "Loaded" as const, models
 const READY: ReadonlyArray<Check> = checksFrom({
   models: { models_ready: true }, asr: { ready: true }, engines: { tts: { active: "omnivoice", backends: [{ id: "omnivoice", supports_cloning: true }] } },
 });
-const ready = (checks = READY): Model => ({ readiness: { _tag: "Ready", asked: 1, checks }, touch: false, terms: TERMS, tool: Option.none() });
+const ready = (checks = READY): Model => ({ readiness: { _tag: "Ready", asked: 1, checks }, touch: false, terms: TERMS, tool: Option.none(), rerecord: Option.none() });
 const at = (pathname: string) => (model: Model, h: Parameters<typeof view>[2]) => view(model, { pathname }, h);
 
 describe("readiness", () => {
@@ -30,7 +30,7 @@ describe("readiness", () => {
   });
 
   test("opening asks once; Refresh asks again, and waits for the answer", () => {
-    expect(init({ touch: false, tool: "gallery" }).commands?.map((command) => [command.name, command.args])).toEqual([["CheckReadiness", { asked: 1 }], ["LoadTerms", undefined]]);
+    expect(init({ touch: false, tool: "gallery", search: "" }).commands?.map((command) => [command.name, command.args])).toEqual([["CheckReadiness", { asked: 1 }], ["LoadTerms", undefined]]);
     Story.story(
       update,
       Story.given(ready()),
@@ -66,7 +66,7 @@ describe("view", () => {
       Scene.Mount.resolve(ToolSlot, Message.MountedToolSlot()),
       Scene.expect(Scene.role("status", { name: "VoiceStudio readiness" })).toHaveText("Transcriptionmodel required"),
     );
-    Scene.scene({ update, view: at("/studio") }, Scene.given({ readiness: { _tag: "Unavailable", asked: 1, error: "Failed to fetch" }, touch: true, terms: TERMS, tool: Option.none() } satisfies Model),
+    Scene.scene({ update, view: at("/studio") }, Scene.given({ readiness: { _tag: "Unavailable", asked: 1, error: "Failed to fetch" }, touch: true, terms: TERMS, tool: Option.none(), rerecord: Option.none() } satisfies Model),
       Scene.Mount.resolve(ToolSlot, Message.MountedToolSlot()),
       Scene.expect(Scene.role("alert")).toHaveText("Failed to fetch"),
       Scene.expect(Scene.role("status", { name: "VoiceStudio readiness" })).toHaveText("VoiceStudio is unavailable."),
@@ -74,7 +74,7 @@ describe("view", () => {
   });
 
   test("while asking, Refresh waits", () => {
-    Scene.scene({ update, view: at("/studio") }, Scene.given({ readiness: { _tag: "Checking", asked: 1 }, touch: false, terms: TERMS, tool: Option.none() } satisfies Model),
+    Scene.scene({ update, view: at("/studio") }, Scene.given({ readiness: { _tag: "Checking", asked: 1 }, touch: false, terms: TERMS, tool: Option.none(), rerecord: Option.none() } satisfies Model),
       Scene.Mount.resolve(ToolSlot, Message.MountedToolSlot()),
       Scene.expect(Scene.role("button", { name: "Refresh VoiceStudio status" })).toBeDisabled(),
       Scene.expect(Scene.role("status", { name: "VoiceStudio readiness" })).toHaveText("Checking VoiceStudio…"),

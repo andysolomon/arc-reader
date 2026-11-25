@@ -6,6 +6,7 @@
 import { Schema } from "effect";
 import { defineMessageUnion } from "foldkit/message";
 import { defineTaggedUnion } from "foldkit/schema";
+import * as Rerecord from "./rerecord/model";
 import * as Terms from "./terms/model";
 import * as Transcribe from "./transcribe/model";
 
@@ -29,10 +30,12 @@ export const Model = Schema.Struct({
   terms: Terms.Model,
   /** Transcribe or Dictate, while one is open. The other tools are still React. */
   tool: Schema.Option(Transcribe.Model),
+  /** Re-record, while a saved clone's recording is being replaced. */
+  rerecord: Schema.Option(Rerecord.Model),
 });
 export type Model = typeof Model.Type;
 
-export const Flags = Schema.Struct({ touch: Schema.Boolean, tool: Schema.String });
+export const Flags = Schema.Struct({ touch: Schema.Boolean, tool: Schema.String, search: Schema.String });
 export type Flags = typeof Flags.Type;
 
 export const Message = defineMessageUnion({
@@ -45,6 +48,7 @@ export const Message = defineMessageUnion({
   // The open tool
   GotTranscribeMessage: { message: Transcribe.Message },
   GotTermsMessage: { message: Terms.Message },
+  GotRerecordMessage: { message: Rerecord.Message },
 
   // Commands
   SucceededCheckReadiness: { asked: Schema.Number, checks: Schema.Array(Check) },
