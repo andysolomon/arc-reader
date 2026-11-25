@@ -7,6 +7,7 @@ import { Schema } from "effect";
 import { defineMessageUnion } from "foldkit/message";
 import { defineTaggedUnion } from "foldkit/schema";
 import * as Dub from "./dub/model";
+import * as Gallery from "./gallery/model";
 import * as Rerecord from "./rerecord/model";
 import * as Terms from "./terms/model";
 import * as Workshop from "./workshop/model";
@@ -38,6 +39,8 @@ export const Model = Schema.Struct({
   workshop: Schema.Option(Workshop.Model),
   /** Dub, while it is open. */
   dub: Schema.Option(Dub.Model),
+  /** The voice gallery, while it is open. */
+  gallery: Schema.Option(Gallery.Model),
 });
 export type Model = typeof Model.Type;
 
@@ -48,8 +51,6 @@ export const Message = defineMessageUnion({
   // The user
   ClickedRefresh: {},
 
-  // Mounts
-  MountedToolSlot: {},
 
   // The open tool
   GotTranscribeMessage: { message: Transcribe.Message },
@@ -57,6 +58,7 @@ export const Message = defineMessageUnion({
   GotRerecordMessage: { message: Rerecord.Message },
   GotWorkshopMessage: { message: Workshop.Message },
   GotDubMessage: { message: Dub.Message },
+  GotGalleryMessage: { message: Gallery.Message },
 
   // Commands
   SucceededCheckReadiness: { asked: Schema.Number, checks: Schema.Array(Check) },

@@ -9,11 +9,11 @@ import type { Html, HtmlBuilder } from "foldkit/html";
 import { defineView } from "foldkit/submodel";
 import { CircleAlert, CircleCheck, LoaderCircle } from "lucide";
 import { VOICE_SERVICES, voiceServiceColor } from "@readaloud/tokens";
-import { lend } from "../shell/islands";
 import { cn, icon } from "../view/kit";
 import { Message, type Check, type Model } from "./model";
 import { TOOLS, toolOf } from "./tools";
 import { view as dubView } from "./dub/view";
+import { view as galleryView } from "./gallery/view";
 import { view as rerecordView } from "./rerecord/view";
 import { view as termsView } from "./terms/view";
 import { view as transcribeView } from "./transcribe/view";
@@ -22,16 +22,6 @@ import { view as workshopView } from "./workshop/view";
 export { toolOf } from "./tools";
 
 type H = HtmlBuilder<Message>;
-
-/** Lend the tool's slot to React for as long as the frame shows it. */
-export const ToolSlot = Mount.define("ToolSlot", {
-  messages: [Message.MountedToolSlot],
-  execute: ({ element }) =>
-    Effect.gen(function* () {
-      yield* Effect.acquireRelease(Effect.sync(() => lend("studio-tool", element as HTMLElement)), (giveBack) => Effect.sync(giveBack));
-      return Message.MountedToolSlot();
-    }),
-});
 
 const STUDIO = VOICE_SERVICES.VoiceStudio;
 const STUDIO_COLOR = voiceServiceColor("VoiceStudio");
@@ -102,8 +92,9 @@ export const view = defineView<Model, Message, { readonly pathname: string }>((m
       h.keyed("div")("terms", [h.Class("contents")], [
         h.submodel({ slotId: "terms", model: model.terms, view: termsView, toParentMessage: (message) => Message.GotTermsMessage({ message }) }),
       ]),
-      // The voice gallery is still React's.
-      h.keyed("div")("tool", [h.Class("contents"), h.OnMount(ToolSlot())], []),
+      ...(Option.isSome(model.gallery) ? [h.keyed("div")("gallery", [h.Class("contents")], [
+        h.submodel({ slotId: "gallery", model: model.gallery.value, view: galleryView, toParentMessage: (message) => Message.GotGalleryMessage({ message }) }),
+      ])] : []),
       ...(Option.isSome(model.rerecord) ? [h.keyed("div")(`rerecord-${model.rerecord.value.id}`, [h.Class("contents")], [
         h.submodel({ slotId: "rerecord", model: model.rerecord.value, view: rerecordView, toParentMessage: (message) => Message.GotRerecordMessage({ message }) }),
       ])] : []),

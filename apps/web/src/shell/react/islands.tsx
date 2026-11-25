@@ -7,7 +7,7 @@
 import { StrictMode, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { Route, Router, Routes, useLocation, useParams, type NavigationType } from "react-router-dom";
+import { Route, Router, Routes, useLocation, type NavigationType } from "react-router-dom";
 import { MotionConfig } from "framer-motion";
 import { AvatarProvider } from "../../components/AvatarProvider";
 import { PlayerHost } from "../../components/PlayerHost";
@@ -20,8 +20,6 @@ import { LibraryPage } from "../../routes/Library";
 import { LinuxPage } from "../../routes/Linux";
 import { Reader } from "../../routes/Reader";
 import { SettingsPage } from "../../routes/Settings";
-import { VoiceGallery } from "../../components/studio/VoiceGallery";
-import { isFoldkitTool, toolOf } from "../../studio/tools";
 import { VoicesPage } from "../../routes/Voices";
 import { useLinkToasts } from "../../state/links";
 import * as history from "../history";
@@ -54,17 +52,6 @@ function Pages() {
   );
 }
 
-/** The voice gallery, under the shell's Studio frame: Studio's last React tool. */
-function StudioTool() {
-  const { tool } = useParams();
-  const selected = toolOf(`/studio/${tool ?? ""}`);
-  return (
-    <>
-      {isFoldkitTool(selected) ? null : <VoiceGallery />}
-    </>
-  );
-}
-
 function Slots({ slots }: { slots: islands.Slots }) {
   useHistoryTrail();
   useLinkToasts();
@@ -81,7 +68,6 @@ function Slots({ slots }: { slots: islands.Slots }) {
       {into("pull", <PullToRefresh target={pullTarget} />)}
       {into("sidebar", <SidebarLibrary />)}
       {into("page", <Pages />)}
-      {into("studio-tool", <Routes><Route path="/studio" element={<StudioTool />} /><Route path="/studio/:tool" element={<StudioTool />} /></Routes>)}
       {into("player", <PlayerHost />)}
     </ClipboardImportContext.Provider>
   );

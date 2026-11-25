@@ -10,9 +10,6 @@ export const toolOf = (pathname: string) => {
   return TOOLS.some(([id]) => id === named) ? named : "gallery";
 };
 
-/** The tools drawn by the Foldkit frame; the rest are still React. */
-export const isFoldkitTool = (tool: string) => tool !== "gallery";
-
 export const isTranscribeTool = (tool: string) => tool === "transcribe" || tool === "dictate";
 
 /** The saved voice a Studio page re-records: Voices links Clone here with `?voice=<id>`. */

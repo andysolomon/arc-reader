@@ -12,14 +12,14 @@ import { CheckReadiness, checksFrom } from "./commands";
 import { Message, type Check, type Model } from "./model";
 import { init as termsInit } from "./terms/update";
 import { init, update } from "./update";
-import { ToolSlot, toolOf, view } from "./view";
+import { toolOf, view } from "./view";
 
 /** The terms all accepted, so the notice shows nothing. */
 const TERMS = { ...termsInit().model, loading: { _tag: "Loaded" as const, models: [] } };
 const READY: ReadonlyArray<Check> = checksFrom({
   models: { models_ready: true }, asr: { ready: true }, engines: { tts: { active: "omnivoice", backends: [{ id: "omnivoice", supports_cloning: true }] } },
 });
-const ready = (checks = READY): Model => ({ readiness: { _tag: "Ready", asked: 1, checks }, touch: false, terms: TERMS, tool: Option.none(), rerecord: Option.none(), workshop: Option.none(), dub: Option.none() });
+const ready = (checks = READY): Model => ({ readiness: { _tag: "Ready", asked: 1, checks }, touch: false, terms: TERMS, tool: Option.none(), rerecord: Option.none(), workshop: Option.none(), dub: Option.none(), gallery: Option.none() });
 const at = (pathname: string) => (model: Model, h: Parameters<typeof view>[2]) => view(model, { pathname }, h);
 
 describe("readiness", () => {
@@ -30,7 +30,8 @@ describe("readiness", () => {
   });
 
   test("opening asks once; Refresh asks again, and waits for the answer", () => {
-    expect(init({ touch: false, tool: "gallery", search: "" }).commands?.map((command) => [command.name, command.args])).toEqual([["CheckReadiness", { asked: 1 }], ["LoadTerms", undefined]]);
+    expect(init({ touch: false, tool: "dub", search: "" }).commands?.map((command) => command.name).slice(0, 2)).toEqual(["CheckReadiness", "LoadTerms"]);
+    expect(init({ touch: false, tool: "dub", search: "" }).commands?.[0]?.args).toEqual({ asked: 1 });
     Story.story(
       update,
       Story.given(ready()),
@@ -49,7 +50,6 @@ describe("readiness", () => {
 describe("view", () => {
   test("all ready: the checks are for screen readers only, the icon says so, and the open tool's tab is current", () => {
     Scene.scene({ update, view: at("/studio/clone") }, Scene.given(ready()),
-      Scene.Mount.resolve(ToolSlot, Message.MountedToolSlot()),
       Scene.expect(Scene.role("heading", { name: "Studio" })).toExist(),
       Scene.expect(Scene.role("status", { name: "VoiceStudio readiness" })).toHaveClass("sr-only"),
       Scene.expect(Scene.role("button", { name: "Refresh VoiceStudio status" })).toBeEnabled(),
@@ -63,19 +63,16 @@ describe("view", () => {
   test("what is missing is spelled out; an unreachable VoiceStudio says so twice, as Studio always did", () => {
     const missing = READY.map((check) => (check.label === "Transcription" ? { ...check, value: "model required", ok: false } : check));
     Scene.scene({ update, view: at("/studio") }, Scene.given(ready(missing)),
-      Scene.Mount.resolve(ToolSlot, Message.MountedToolSlot()),
       Scene.expect(Scene.role("status", { name: "VoiceStudio readiness" })).toHaveText("Transcriptionmodel required"),
     );
-    Scene.scene({ update, view: at("/studio") }, Scene.given({ readiness: { _tag: "Unavailable", asked: 1, error: "Failed to fetch" }, touch: true, terms: TERMS, tool: Option.none(), rerecord: Option.none(), workshop: Option.none(), dub: Option.none() } satisfies Model),
-      Scene.Mount.resolve(ToolSlot, Message.MountedToolSlot()),
+    Scene.scene({ update, view: at("/studio") }, Scene.given({ readiness: { _tag: "Unavailable", asked: 1, error: "Failed to fetch" }, touch: true, terms: TERMS, tool: Option.none(), rerecord: Option.none(), workshop: Option.none(), dub: Option.none(), gallery: Option.none() } satisfies Model),
       Scene.expect(Scene.role("alert")).toHaveText("Failed to fetch"),
       Scene.expect(Scene.role("status", { name: "VoiceStudio readiness" })).toHaveText("VoiceStudio is unavailable."),
     );
   });
 
   test("while asking, Refresh waits", () => {
-    Scene.scene({ update, view: at("/studio") }, Scene.given({ readiness: { _tag: "Checking", asked: 1 }, touch: false, terms: TERMS, tool: Option.none(), rerecord: Option.none(), workshop: Option.none(), dub: Option.none() } satisfies Model),
-      Scene.Mount.resolve(ToolSlot, Message.MountedToolSlot()),
+    Scene.scene({ update, view: at("/studio") }, Scene.given({ readiness: { _tag: "Checking", asked: 1 }, touch: false, terms: TERMS, tool: Option.none(), rerecord: Option.none(), workshop: Option.none(), dub: Option.none(), gallery: Option.none() } satisfies Model),
       Scene.expect(Scene.role("button", { name: "Refresh VoiceStudio status" })).toBeDisabled(),
       Scene.expect(Scene.role("status", { name: "VoiceStudio readiness" })).toHaveText("Checking VoiceStudio…"),
     );
@@ -97,7 +94,7 @@ describe("in the shell", () => {
 
   test("opens asking VoiceStudio, keeps its frame between tools, and is let go on leaving", () => {
     const opened = shellUpdate(shell, { _tag: "ChangedUrl", url: url("/studio") });
-    expect(opened.commands?.map((command) => command.name)).toEqual(["CheckReadiness", "LoadTerms"]);
+    expect(opened.commands?.map((command) => command.name)).toEqual(["CheckReadiness", "LoadTerms", "LoadGalleryVoices", "LoadGallery"]);
     expect(Option.map(opened.model.studio, (studio) => studio.touch)).toEqual(Option.some(true));
     const moved = shellUpdate(opened.model, { _tag: "ChangedUrl", url: url("/studio/gallery") });
     expect(moved.model.studio).toBe(opened.model.studio);
