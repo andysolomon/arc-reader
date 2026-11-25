@@ -13,6 +13,7 @@ import { lend } from "../shell/islands";
 import { cn, icon } from "../view/kit";
 import { Message, type Check, type Model } from "./model";
 import { TOOLS, toolOf } from "./tools";
+import { view as dubView } from "./dub/view";
 import { view as rerecordView } from "./rerecord/view";
 import { view as termsView } from "./terms/view";
 import { view as transcribeView } from "./transcribe/view";
@@ -101,13 +102,16 @@ export const view = defineView<Model, Message, { readonly pathname: string }>((m
       h.keyed("div")("terms", [h.Class("contents")], [
         h.submodel({ slotId: "terms", model: model.terms, view: termsView, toParentMessage: (message) => Message.GotTermsMessage({ message }) }),
       ]),
-      // The gallery and Dub are still React's.
+      // The voice gallery is still React's.
       h.keyed("div")("tool", [h.Class("contents"), h.OnMount(ToolSlot())], []),
       ...(Option.isSome(model.rerecord) ? [h.keyed("div")(`rerecord-${model.rerecord.value.id}`, [h.Class("contents")], [
         h.submodel({ slotId: "rerecord", model: model.rerecord.value, view: rerecordView, toParentMessage: (message) => Message.GotRerecordMessage({ message }) }),
       ])] : []),
       ...(Option.isSome(model.workshop) ? [h.keyed("div")(`workshop-${model.workshop.value.mode}`, [h.Class("contents")], [
         h.submodel({ slotId: "workshop", model: model.workshop.value, view: workshopView, toParentMessage: (message) => Message.GotWorkshopMessage({ message }) }),
+      ])] : []),
+      ...(Option.isSome(model.dub) ? [h.keyed("div")("dub", [h.Class("contents")], [
+        h.submodel({ slotId: "dub", model: model.dub.value, view: dubView, toParentMessage: (message) => Message.GotDubMessage({ message }) }),
       ])] : []),
       ...(Option.isSome(model.tool) ? [h.keyed("div")(`transcribe-${model.tool.value.dictate}`, [h.Class("contents")], [
         h.submodel({ slotId: "transcribe", model: model.tool.value, view: transcribeView, toParentMessage: (message) => Message.GotTranscribeMessage({ message }) }),

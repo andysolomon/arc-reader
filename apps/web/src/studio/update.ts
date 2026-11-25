@@ -5,6 +5,8 @@ import { Option } from "effect";
 import { Update } from "foldkit";
 import { modifyFields } from "foldkit/struct";
 import { CheckReadiness } from "./commands";
+import type * as DubModel from "./dub/model";
+import * as Dub from "./dub/update";
 import type { RerecordMicService } from "./rerecord/commands";
 import type * as RerecordModel from "./rerecord/model";
 import * as Rerecord from "./rerecord/update";
@@ -37,7 +39,7 @@ const toRerecord = (message: RerecordModel.Message) => Message.GotRerecordMessag
 /** Opening Studio asks VoiceStudio what it is ready for, and which model terms still need accepting. */
 export function init({ touch, tool, search }: Flags): Return {
   const started = Update.foldChildInit(Terms.init(), {
-    toParentModel: (terms: TermsModel.Model): Model => ({ readiness: Readiness.Checking({ asked: 1 }), touch, terms, tool: toolFor(Option.none(), tool), rerecord: Option.none(), workshop: Option.none() }),
+    toParentModel: (terms: TermsModel.Model): Model => ({ readiness: Readiness.Checking({ asked: 1 }), touch, terms, tool: toolFor(Option.none(), tool), rerecord: Option.none(), workshop: Option.none(), dub: Option.none() }),
     toParentMessage: toTerms,
   });
   const opened = reflectTool(started.model, tool, search);
@@ -69,14 +71,35 @@ export function reflectTool(model: Model, tool: string, search: string): Return 
       });
   const mode = voice === null && (tool === "clone" || tool === "design") ? tool : null;
   const current = rerecord.model;
-  if (mode === null) return Option.isNone(current.workshop) ? rerecord : { ...rerecord, model: modifyFields(current, { workshop: () => Option.none() }) };
-  if (Option.isSome(current.workshop) && current.workshop.value.mode === mode) return rerecord;
-  const workshop = Update.foldChildInit(Workshop.init(mode), {
-    toParentModel: (opened: WorkshopModel.Model) => modifyFields(current, { workshop: () => Option.some(opened) }),
-    toParentMessage: toWorkshop,
-  });
-  return { model: workshop.model, commands: [...(rerecord.commands ?? []), ...(workshop.commands ?? [])] };
+  const workshop: Return = mode === null
+    ? (Option.isNone(current.workshop) ? { model: current } : { model: modifyFields(current, { workshop: () => Option.none() }) })
+    : Option.isSome(current.workshop) && current.workshop.value.mode === mode
+      ? { model: current }
+      : Update.foldChildInit(Workshop.init(mode), {
+        toParentModel: (opened: WorkshopModel.Model) => modifyFields(current, { workshop: () => Option.some(opened) }),
+        toParentMessage: toWorkshop,
+      });
+  const withWorkshop = workshop.model;
+  const dub: Return = tool !== "dub"
+    ? (Option.isNone(withWorkshop.dub) ? { model: withWorkshop } : { model: modifyFields(withWorkshop, { dub: () => Option.none() }) })
+    : Option.isSome(withWorkshop.dub)
+      ? { model: withWorkshop }
+      : Update.foldChildInit(Dub.init(), {
+        toParentModel: (opened: DubModel.Model) => modifyFields(withWorkshop, { dub: () => Option.some(opened) }),
+        toParentMessage: toDub,
+      });
+  const commands = [...(rerecord.commands ?? []), ...(workshop.commands ?? []), ...(dub.commands ?? [])];
+  return commands.length ? { model: dub.model, commands } : { model: dub.model };
 }
+
+const toDub = (message: DubModel.Message) => Message.GotDubMessage({ message });
+
+const foldDub = Update.foldChild({
+  update: Dub.update,
+  read: (model: Model) => model.dub,
+  write: (model: Model, dub: DubModel.Model) => modifyFields(model, { dub: () => Option.some(dub) }),
+  toParentMessage: toDub,
+});
 
 const toWorkshop = (message: WorkshopModel.Message) => Message.GotWorkshopMessage({ message });
 
@@ -120,4 +143,5 @@ export const update = (model: Model, message: Message): Return =>
     GotTermsMessage: ({ message }) => foldTerms(model, message),
     GotRerecordMessage: ({ message }) => foldRerecord(model, message),
     GotWorkshopMessage: ({ message }) => foldWorkshop(model, message),
+    GotDubMessage: ({ message }) => foldDub(model, message),
   });
