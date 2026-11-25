@@ -10,12 +10,13 @@ import type { Document, Html, HtmlBuilder } from "foldkit/html";
 import { AudioLines, BookOpenCheck, Library, Link2, Mic, Moon, PanelLeft, SlidersHorizontal, SquarePen, Sun, WifiOff, X, type IconNode } from "lucide";
 import { SHORTCUTS } from "../data/shortcuts";
 import { view as authView } from "../auth/view";
+import { view as linuxView } from "../linux/view";
 import { view as practiceView } from "../practice/view/practice";
 import { view as studioView } from "../studio/view";
 import { cn, holdFocus, icon, iconButton } from "../view/kit";
 import { lend, type Slot } from "./islands";
 import { Message, type Model, type PlayerAction } from "./model";
-import { COMPOSE, LIBRARY, RAIL_WIDTH, SCREENS, isAuth, isCurrent, isPractice, isShare, isStudio, type IconName, type Screen } from "./routes";
+import { COMPOSE, LIBRARY, RAIL_WIDTH, SCREENS, isAuth, isCurrent, isLinux, isPractice, isShare, isStudio, type IconName, type Screen } from "./routes";
 import { showRail, showTabs, toastOffset } from "./update";
 
 type H = HtmlBuilder<Message>;
@@ -266,9 +267,14 @@ const sharing = (h: H): Html =>
     ]),
   ]);
 
-/** The screen itself: Practice, sign-in, the share page and Studio's frame are drawn here; every other screen is still React's. */
+/** The screen itself: Practice, sign-in, the share page, Studio and the Linux page are drawn here; every other screen is still React's. */
 const page = (model: Model, h: H): Html => {
   if (isShare(model.pathname)) return sharing(h);
+  if (isLinux(model.pathname) && Option.isSome(model.linux)) {
+    return h.keyed("div")("linux", [h.Class("contents")], [
+      h.submodel({ slotId: "linux", model: model.linux.value, view: linuxView, toParentMessage: (message) => Message.GotLinuxMessage({ message }) }),
+    ]);
+  }
   if (isStudio(model.pathname) && Option.isSome(model.studio)) {
     return h.keyed("div")("studio", [h.Class("contents")], [
       h.submodel({ slotId: "studio", model: model.studio.value, view: studioView, viewInputs: { pathname: model.pathname }, toParentMessage: (message) => Message.GotStudioMessage({ message }) }),

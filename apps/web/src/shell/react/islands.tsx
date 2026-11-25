@@ -17,7 +17,6 @@ import { useHistoryTrail } from "../../hooks/useBack";
 import { ClipboardImportContext, useClipboardImportController } from "../../hooks/useClipboardImport";
 import { Compose } from "../../routes/Compose";
 import { LibraryPage } from "../../routes/Library";
-import { LinuxPage } from "../../routes/Linux";
 import { Reader } from "../../routes/Reader";
 import { SettingsPage } from "../../routes/Settings";
 import { VoicesPage } from "../../routes/Voices";
@@ -36,7 +35,7 @@ function Home() {
   return phone ? <LibraryPage /> : <Compose />;
 }
 
-/** The screens still drawn by React. Practice, sign-in, the share page and Studio's frame are the shell's own; an unknown page is sent home by the shell. */
+/** The screens still drawn by React. Practice, sign-in, the share page, Studio and the Linux page are the shell's own; an unknown page is sent home by the shell. */
 function Pages() {
   return (
     <Routes>
@@ -46,7 +45,6 @@ function Pages() {
       <Route path="/library" element={<LibraryPage />} />
       <Route path="/voices" element={<VoicesPage />} />
       <Route path="/settings" element={<SettingsPage />} />
-      <Route path="/linux" element={<LinuxPage />} />
       <Route path="*" element={null} />
     </Routes>
   );

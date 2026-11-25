@@ -8,6 +8,8 @@ import type { Url } from "foldkit/url";
 import type { MicService } from "@readaloud/practice/mic";
 import type { Services as StudioServices } from "../studio/update";
 import type * as AuthModel from "../auth/model";
+import type * as LinuxModel from "../linux/model";
+import * as Linux from "../linux/update";
 import * as Auth from "../auth/update";
 import type * as PracticeModel from "../practice/model";
 import * as Practice from "../practice/update";
@@ -19,7 +21,7 @@ import {
   RefreshShared, ReloadUnnamedVoices, RetryPreparation, RunPlayerAction, SetRailOpen, ShowToast, WatchBooks,
 } from "./commands";
 import { Message, type Flags, type Model, type PlayerAction, type Shortcut } from "./model";
-import { isAuth, isLibrary, isPage, isPractice, isShare, isStudio } from "./routes";
+import { isAuth, isLibrary, isLinux, isPage, isPractice, isShare, isStudio } from "./routes";
 
 type Return = Update.Return<Model, Message, MicService | StudioServices>;
 
@@ -68,6 +70,15 @@ const foldAuth = Update.foldChild({
   toParentMessage: toAuth,
 });
 
+// The Linux page --------------------------------------------------------------------------------
+
+const foldLinux = Update.foldChild({
+  update: Linux.update,
+  read: (model: Model) => model.linux,
+  write: (model: Model, linux: LinuxModel.Model) => modifyFields(model, { linux: () => Option.some(linux) }),
+  toParentMessage: (message: LinuxModel.Message) => Message.GotLinuxMessage({ message }),
+});
+
 // The Studio frame -------------------------------------------------------------------------------
 
 const toStudio = (message: StudioModel.Message) => Message.GotStudioMessage({ message });
@@ -93,6 +104,7 @@ function arrive(model: Model, url: Url): Return {
     practice: (practice) => (isPractice(pathname) ? practice : Option.none()),
     // Sign-in starts from the address already given; it has nothing to load.
     auth: (auth) => (!isAuth(pathname) ? Option.none() : Option.isSome(auth) ? auth : Option.some(Auth.init({ email: model.world.email ?? "", builtInProxy: model.world.builtInProxy }).model)),
+    linux: (linux) => (!isLinux(pathname) ? Option.none() : Option.isSome(linux) ? linux : Option.some(Linux.init())),
     studio: (studio) => {
       if (!isStudio(pathname) || Option.isNone(studio)) return isStudio(pathname) ? studio : Option.none();
       return studio;
@@ -221,12 +233,13 @@ export const update = (model: Model, message: Message): Return =>
     GotPracticeMessage: ({ message }) => foldPractice(model, message),
     GotAuthMessage: ({ message }) => foldAuth(model, message),
     GotStudioMessage: ({ message }) => foldStudio(model, message),
+    GotLinuxMessage: ({ message }) => foldLinux(model, message),
   });
 
 // INIT ------------------------------------------------------------------------------------------
 
 export function init(flags: Flags, url: Url): Return {
-  const model: Model = { pathname: "", breakpoint: flags.breakpoint, world: flags.world, practice: Option.none(), auth: Option.none(), studio: Option.none(), touch: flags.touch };
+  const model: Model = { pathname: "", breakpoint: flags.breakpoint, world: flags.world, practice: Option.none(), auth: Option.none(), studio: Option.none(), linux: Option.none(), touch: flags.touch };
   const arrived = arrive(model, url);
   const commands = [
     ApplyTheme({ id: flags.world.theme }),
