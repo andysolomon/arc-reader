@@ -18,7 +18,6 @@ import { ClipboardImportContext, useClipboardImportController } from "../../hook
 import { Compose } from "../../routes/Compose";
 import { LibraryPage } from "../../routes/Library";
 import { LinuxPage } from "../../routes/Linux";
-import { ReadNew } from "../../routes/ReadNew";
 import { Reader } from "../../routes/Reader";
 import { SettingsPage } from "../../routes/Settings";
 import { StudioPage } from "../../routes/Studio";
@@ -38,13 +37,12 @@ function Home() {
   return phone ? <LibraryPage /> : <Compose />;
 }
 
-/** The screens still drawn by React. Practice and sign-in are the shell's own; an unknown page is sent home by the shell. */
+/** The screens still drawn by React. Practice, sign-in and the share page are the shell's own; an unknown page is sent home by the shell. */
 function Pages() {
   return (
     <Routes>
       <Route index element={<Home />} />
       <Route path="/compose" element={<Compose />} />
-      <Route path="/read/new" element={<ReadNew />} />
       <Route path="/read/:id" element={<Reader />} />
       <Route path="/library" element={<LibraryPage />} />
       <Route path="/studio" element={<StudioPage />} />

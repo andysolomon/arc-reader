@@ -18,7 +18,12 @@ import { usePreparation } from "../state/preparation";
 import { useSettings } from "../state/settings";
 import { toast } from "../state/toast";
 import { useVoices } from "../state/voices";
+import { fetchReadable, hostOf } from "../lib/fetchUrl";
+import { listenTo, openDocument } from "../lib/openDoc";
+import { EXPLAIN_MS, ReadError } from "../lib/readError";
+import { importPage, isContentsPage } from "../state/books";
 import { navigate } from "./history";
+import { navigateFunction } from "./react/router";
 import { Message, PlayerAction } from "./model";
 import { FOCUS_SEARCH_EVENT } from "./shortcuts";
 
@@ -171,4 +176,41 @@ const stored = (): unknown => {
 export const LoadPractice = Command.define("LoadPractice", {
   messages: [Message.LoadedPractice],
   execute: Effect.sync(() => Message.LoadedPractice({ flags: { stored: stored(), today: dayOf(Date.now()) } })),
+});
+
+/**
+ * What the share sheet sent (/read/new?title=&text=&url=): a link is fetched and read, text is
+ * kept as it came, and either opens in the Reader in place of the share page. It plays at once
+ * only with "Auto-play on share" on, and a book's contents page always waits. Nothing shared, or
+ * a link that can't be read, goes back to the front door.
+ */
+export const ImportShared = Command.define("ImportShared", {
+  args: { search: Schema.String },
+  messages: [Message.CompletedImportShared],
+  execute: ({ search }) =>
+    Effect.promise(async () => {
+      const params = new URLSearchParams(search);
+      const open = useSettings.getState().autoplayShare ? listenTo : openDocument;
+      const text = params.get("text")?.trim() ?? "";
+      const title = params.get("title")?.trim() || undefined;
+      let url = params.get("url")?.trim() ?? "";
+      if (!url && /^https?:\/\/\S+$/i.test(text)) url = text;
+      try {
+        if (url) {
+          toast(`Fetching ${hostOf(url)}…`);
+          const page = await fetchReadable(url);
+          const rec = await importPage(page, { source: "share", title });
+          await (isContentsPage(page) ? openDocument : open)(rec, navigateFunction, { resume: false, replace: true });
+        } else if (text) {
+          const rec = await useLibrary.getState().create({ text, title, source: "share", domain: "Shared" });
+          await open(rec, navigateFunction, { resume: false, replace: true });
+        } else {
+          navigate("/", { replace: true });
+        }
+      } catch (error) {
+        if (error instanceof ReadError) toast(error.message, EXPLAIN_MS);
+        else toast("Couldn't read what was shared");
+        navigate("/", { replace: true });
+      }
+    }).pipe(Effect.as(Message.CompletedImportShared())),
 });

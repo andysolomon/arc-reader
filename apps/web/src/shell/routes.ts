@@ -16,6 +16,8 @@ export const isPage = (pathname: string) => PAGES.some((page) => page.test(trimm
 
 export const isPractice = (pathname: string) => trimmed(pathname) === "/practice";
 export const isAuth = (pathname: string) => trimmed(pathname) === "/auth";
+/** The Web Share Target: what the share sheet sends, on its way into the Reader. */
+export const isShare = (pathname: string) => trimmed(pathname) === "/read/new";
 export const isReader = (pathname: string) => pathname.startsWith("/read/");
 export const isLibrary = (pathname: string) => trimmed(pathname) === "/library";
 

@@ -14,7 +14,7 @@ import { view as practiceView } from "../practice/view/practice";
 import { cn, holdFocus, icon, iconButton } from "../view/kit";
 import { lend, type Slot } from "./islands";
 import { Message, type Model, type PlayerAction } from "./model";
-import { COMPOSE, LIBRARY, RAIL_WIDTH, SCREENS, isAuth, isCurrent, isPractice, type IconName, type Screen } from "./routes";
+import { COMPOSE, LIBRARY, RAIL_WIDTH, SCREENS, isAuth, isCurrent, isPractice, isShare, type IconName, type Screen } from "./routes";
 import { showRail, showTabs, toastOffset } from "./update";
 
 type H = HtmlBuilder<Message>;
@@ -254,8 +254,20 @@ const shortcutsDialog = (h: H): Html =>
 
 // The page -------------------------------------------------------------------------------------
 
-/** The screen itself: Practice and sign-in are drawn here; every other screen is still React's. */
+const PLACEHOLDER_LINE = "block h-[1.2em] animate-pulse rounded-[6px] bg-bg3 motion-reduce:animate-none";
+
+/** What the share sheet sent, while it is fetched and kept: two lines standing in for the text. */
+const sharing = (h: H): Html =>
+  h.keyed("section")("share", [h.Class("flex flex-1 flex-col px-6 pt-12"), h.AriaBusy(true), h.AriaLabel("Opening shared content")], [
+    h.div([h.Class("mx-auto flex w-full max-w-measure flex-col gap-3 font-serif text-[19px]")], [
+      h.span([h.Class(`${PLACEHOLDER_LINE} w-full`)], []),
+      h.span([h.Class(`${PLACEHOLDER_LINE} w-[80%]`)], []),
+    ]),
+  ]);
+
+/** The screen itself: Practice, sign-in and the share page are drawn here; every other screen is still React's. */
 const page = (model: Model, h: H): Html => {
+  if (isShare(model.pathname)) return sharing(h);
   if (isAuth(model.pathname) && Option.isSome(model.auth)) {
     return h.keyed("div")("auth", [h.Class("contents")], [
       h.submodel({ slotId: "auth", model: model.auth.value, view: authView, toParentMessage: (message) => Message.GotAuthMessage({ message }) }),
