@@ -141,6 +141,31 @@ test("a shared text plays while Auto-play on share is on", async ({ page }) => {
   await expectPlaying(page, "The quick brown fox");
 });
 
+test("a shared text opens paused while Auto-play on share is off", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("readaloud:settings", JSON.stringify({ state: { autoplayShare: false }, version: 5 })));
+  await page.goto(`/read/new?title=Shared&text=${encodeURIComponent(TEXT)}`);
+  await expectPaused(page, "The quick brown fox");
+});
+
+test("a shared link to a contents page opens it paused, in place of the share page", async ({ page }) => {
+  await page.goto("/");
+  await page.goto(`/read/new?url=${encodeURIComponent(`${SITE}/`)}`);
+  await expectPaused(page, "a field manual for one part of the backend");
+  // Back skips the share page, which was replaced.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test("a share with nothing in it, or a link that can't be read, goes back to the front door", async ({ page }) => {
+  await page.goto("/read/new");
+  await expect(page).toHaveURL(/\/$/);
+  await page.route("https://unreadable.example/**", (route) => route.abort());
+  await page.route(/\/api\/fetch\?url=https%3A%2F%2Funreadable\.example/, (route) => route.fulfill({ status: 502, body: "" }));
+  await page.goto(`/read/new?url=${encodeURIComponent("https://unreadable.example/story")}`);
+  await expect(page).toHaveURL(/\/$/, SERVER);
+  await expect(page.getByRole("status").filter({ hasText: /unreadable\.example|Couldn't read/ })).toBeVisible();
+});
+
 test("a book's chapters: adding them from the contents page and Next at the end play, a chapter card keeps the player as it was", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Link to read").fill(`${SITE}/`);

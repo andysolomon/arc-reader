@@ -67,6 +67,21 @@ describe("links", () => {
   });
 });
 
+describe("the share page", () => {
+  test("what the share sheet sent is imported once, on arrival", () => {
+    expect(commandsOf(at("/library", {}, "sm"), Message.ChangedUrl({ url: url("/read/new", "title=Shared&text=Hello") }))).toEqual([["ImportShared", { search: "title=Shared&text=Hello" }]]);
+    expect(names(at("/read/new", {}, "sm"), Message.ChangedUrl({ url: url("/read/new", "text=Again") }))).toEqual([]);
+    expect(init({ breakpoint: "sm", world: WORLD }, url("/read/new", "url=https%3A%2F%2Fnpr.org")).commands?.map((command) => command.name)).toContain("ImportShared");
+  });
+
+  test("stands two lines in for the text, with no React page under it", () => {
+    Scene.scene({ update, view }, Scene.given(at("/read/new", {}, "sm")),
+      ...lent("pull", "player"),
+      Scene.expect(Scene.role("region", { name: "Opening shared content" })).toHaveAttr("aria-busy", "true"),
+    );
+  });
+});
+
 describe("Practice", () => {
   test("starts afresh on arrival, and lets go of everything on leaving", () => {
     Story.story(

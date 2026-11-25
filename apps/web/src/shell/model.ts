@@ -115,6 +115,7 @@ export const Message = defineMessageUnion({
   CompletedRefresh: {},
   CompletedChooseAudioLimit: {},
   LoadedPractice: { flags: Practice.Flags },
+  CompletedImportShared: {},
 
   // Mounts
   MountedIsland: {},

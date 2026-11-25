@@ -11,11 +11,11 @@ import * as Auth from "../auth/update";
 import type * as PracticeModel from "../practice/model";
 import * as Practice from "../practice/update";
 import {
-  ApplyTheme, ChooseAudioLimit, CycleTheme, FocusLibrarySearch, Load, LoadPractice, LoadVoices, NavigateTo, RefreshLibrary,
+  ApplyTheme, ChooseAudioLimit, CycleTheme, FocusLibrarySearch, ImportShared, Load, LoadPractice, LoadVoices, NavigateTo, RefreshLibrary,
   RefreshShared, ReloadUnnamedVoices, RetryPreparation, RunPlayerAction, SetRailOpen, ShowToast, WatchBooks,
 } from "./commands";
 import { Message, type Flags, type Model, type PlayerAction, type Shortcut } from "./model";
-import { isAuth, isLibrary, isPage, isPractice } from "./routes";
+import { isAuth, isLibrary, isPage, isPractice, isShare } from "./routes";
 
 type Return = Update.Return<Model, Message, MicService>;
 
@@ -62,8 +62,12 @@ const foldAuth = Update.foldChild({
   toParentMessage: toAuth,
 });
 
-/** Arriving at a page: an unknown one goes back to the front door, and Practice and sign-in start afresh. */
-function arrive(model: Model, pathname: string): Return {
+/**
+ * Arriving at a page: an unknown one goes back to the front door, Practice and sign-in start
+ * afresh, and what the share sheet sent is imported.
+ */
+function arrive(model: Model, url: Url): Return {
+  const { pathname } = url;
   if (!isPage(pathname)) return { model: modifyFields(model, { pathname: () => pathname }), commands: [NavigateTo({ path: "/", replace: true })] };
   const entering = isPractice(pathname) && !isPractice(model.pathname);
   const next = modifyFields(model, {
@@ -77,6 +81,7 @@ function arrive(model: Model, pathname: string): Return {
     model: next,
     commands: [
       ...(entering ? [LoadPractice()] : []),
+      ...(moved && isShare(pathname) ? [ImportShared({ search: Option.getOrElse(url.search, () => "") })] : []),
       // The sidebar lists how far through each document is, which moves while you read.
       ...(moved && showRail(next) && next.world.railOpen ? [RefreshLibrary()] : []),
     ],
@@ -119,7 +124,7 @@ export const update = (model: Model, message: Message): Return =>
         : isPage(request.url.pathname)
           ? { model, commands: [NavigateTo({ path: pathOf(request.url), replace: false })] }
           : { model, commands: [Load({ href: pathOf(request.url) })] },
-    ChangedUrl: ({ url }) => arrive(model, url.pathname),
+    ChangedUrl: ({ url }) => arrive(model, url),
     ChangedBreakpoint: ({ breakpoint }) => {
       const next = modifyFields(model, { breakpoint: () => breakpoint });
       return { model: next, commands: !showRail(model) && showRail(next) && next.world.railOpen ? [RefreshLibrary()] : [] };
@@ -162,6 +167,7 @@ export const update = (model: Model, message: Message): Return =>
     CompletedShowToast: () => ({ model }),
     CompletedRefresh: () => ({ model }),
     CompletedChooseAudioLimit: () => ({ model }),
+    CompletedImportShared: () => ({ model }),
     // Practice may have been left, or already started, by the time its progress is read.
     LoadedPractice: ({ flags }) =>
       isPractice(model.pathname) && Option.isNone(model.practice)
@@ -184,7 +190,7 @@ export const update = (model: Model, message: Message): Return =>
 
 export function init(flags: Flags, url: Url): Return {
   const model: Model = { pathname: "", breakpoint: flags.breakpoint, world: flags.world, practice: Option.none(), auth: Option.none() };
-  const arrived = arrive(model, url.pathname);
+  const arrived = arrive(model, url);
   const commands = [
     ApplyTheme({ id: flags.world.theme }),
     LoadVoices(),
