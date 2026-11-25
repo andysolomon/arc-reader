@@ -24,7 +24,7 @@ type H = HtmlBuilder<Message>;
 
 /** Lend this element to React for as long as it is on the page. */
 export const Island = Mount.define("Island", {
-  args: { slot: Schema.Literals(["page", "sidebar", "player", "pull", "studio-tool"]) },
+  args: { slot: Schema.Literals(["page", "sidebar", "player", "pull"]) },
   messages: [Message.MountedIsland],
   execute: ({ element, slot }) =>
     Effect.gen(function* () {

@@ -67,19 +67,21 @@ export interface ButtonOptions<M> {
   trailing?: Html;
   className?: string;
   pressed?: boolean;
+  /** Fully rounded, as packages/ui's Button with `pill`. */
+  pill?: boolean;
   type?: "button" | "submit";
   onClick?: M;
   attrs?: ReadonlyArray<Attribute<M> | ChildAttribute>;
 }
 
 /** packages/ui's Button. A link-styled button takes no size. */
-export function button<M>(h: HtmlBuilder<M>, { variant = "secondary", size = "sm", loading, disabled, leading, trailing, className, pressed, type = "button", onClick, attrs = [] }: ButtonOptions<M>, children: Children): Html {
+export function button<M>(h: HtmlBuilder<M>, { variant = "secondary", size = "sm", loading, disabled, leading, trailing, className, pressed, pill, type = "button", onClick, attrs = [] }: ButtonOptions<M>, children: Children): Html {
   const off = !!(disabled || loading);
   return h.button([
     h.Type(type),
     h.Disabled(off),
     ...(loading ? [h.Attribute("aria-busy", "true")] : []),
-    h.Class(cn("inline-flex items-center justify-center whitespace-nowrap select-none", size === "xl" ? "rounded-panel" : "rounded-control", variant !== "link" && SIZES[size], VARIANTS[variant], off && "opacity-50 pointer-events-none", className)),
+    h.Class(cn("inline-flex items-center justify-center whitespace-nowrap select-none", pill ? "rounded-pill" : size === "xl" ? "rounded-panel" : "rounded-control", variant !== "link" && SIZES[size], VARIANTS[variant], off && "opacity-50 pointer-events-none", className)),
     ...(pressed === undefined ? [] : [h.AriaPressed(String(pressed))]),
     ...(onClick ? [h.OnClick(onClick)] : []),
     ...attrs,

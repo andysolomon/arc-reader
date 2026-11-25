@@ -7,6 +7,8 @@ import { modifyFields } from "foldkit/struct";
 import { CheckReadiness } from "./commands";
 import type * as DubModel from "./dub/model";
 import * as Dub from "./dub/update";
+import type * as GalleryModel from "./gallery/model";
+import * as Gallery from "./gallery/update";
 import type { RerecordMicService } from "./rerecord/commands";
 import type * as RerecordModel from "./rerecord/model";
 import * as Rerecord from "./rerecord/update";
@@ -39,7 +41,7 @@ const toRerecord = (message: RerecordModel.Message) => Message.GotRerecordMessag
 /** Opening Studio asks VoiceStudio what it is ready for, and which model terms still need accepting. */
 export function init({ touch, tool, search }: Flags): Return {
   const started = Update.foldChildInit(Terms.init(), {
-    toParentModel: (terms: TermsModel.Model): Model => ({ readiness: Readiness.Checking({ asked: 1 }), touch, terms, tool: toolFor(Option.none(), tool), rerecord: Option.none(), workshop: Option.none(), dub: Option.none() }),
+    toParentModel: (terms: TermsModel.Model): Model => ({ readiness: Readiness.Checking({ asked: 1 }), touch, terms, tool: toolFor(Option.none(), tool), rerecord: Option.none(), workshop: Option.none(), dub: Option.none(), gallery: Option.none() }),
     toParentMessage: toTerms,
   });
   const opened = reflectTool(started.model, tool, search);
@@ -88,9 +90,27 @@ export function reflectTool(model: Model, tool: string, search: string): Return 
         toParentModel: (opened: DubModel.Model) => modifyFields(withWorkshop, { dub: () => Option.some(opened) }),
         toParentMessage: toDub,
       });
-  const commands = [...(rerecord.commands ?? []), ...(workshop.commands ?? []), ...(dub.commands ?? [])];
-  return commands.length ? { model: dub.model, commands } : { model: dub.model };
+  const withDub = dub.model;
+  const gallery: Return = tool !== "gallery"
+    ? (Option.isNone(withDub.gallery) ? { model: withDub } : { model: modifyFields(withDub, { gallery: () => Option.none() }) })
+    : Option.isSome(withDub.gallery)
+      ? { model: withDub }
+      : Update.foldChildInit(Gallery.init(withDub.touch), {
+        toParentModel: (opened: GalleryModel.Model) => modifyFields(withDub, { gallery: () => Option.some(opened) }),
+        toParentMessage: toGallery,
+      });
+  const commands = [...(rerecord.commands ?? []), ...(workshop.commands ?? []), ...(dub.commands ?? []), ...(gallery.commands ?? [])];
+  return commands.length ? { model: gallery.model, commands } : { model: gallery.model };
 }
+
+const toGallery = (message: GalleryModel.Message) => Message.GotGalleryMessage({ message });
+
+const foldGallery = Update.foldChild({
+  update: Gallery.update,
+  read: (model: Model) => model.gallery,
+  write: (model: Model, gallery: GalleryModel.Model) => modifyFields(model, { gallery: () => Option.some(gallery) }),
+  toParentMessage: toGallery,
+});
 
 const toDub = (message: DubModel.Message) => Message.GotDubMessage({ message });
 
@@ -138,10 +158,10 @@ export const update = (model: Model, message: Message): Return =>
       answers(model, asked) ? { model: modifyFields(model, { readiness: () => Readiness.Ready({ asked, checks }) }) } : { model },
     FailedCheckReadiness: ({ asked, error }) =>
       answers(model, asked) ? { model: modifyFields(model, { readiness: () => Readiness.Unavailable({ asked, error }) }) } : { model },
-    MountedToolSlot: () => ({ model }),
     GotTranscribeMessage: ({ message }) => foldTranscribe(model, message),
     GotTermsMessage: ({ message }) => foldTerms(model, message),
     GotRerecordMessage: ({ message }) => foldRerecord(model, message),
     GotWorkshopMessage: ({ message }) => foldWorkshop(model, message),
     GotDubMessage: ({ message }) => foldDub(model, message),
+    GotGalleryMessage: ({ message }) => foldGallery(model, message),
   });
