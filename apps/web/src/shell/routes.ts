@@ -20,6 +20,7 @@ export const isAuth = (pathname: string) => trimmed(pathname) === "/auth";
 export const isShare = (pathname: string) => trimmed(pathname) === "/read/new";
 export const isReader = (pathname: string) => pathname.startsWith("/read/");
 export const isStudio = (pathname: string) => /^\/studio(\/[^/]+)?$/.test(trimmed(pathname));
+export const isLinux = (pathname: string) => trimmed(pathname) === "/linux";
 export const isLibrary = (pathname: string) => trimmed(pathname) === "/library";
 
 export type IconName = "compose" | "library" | "voices" | "studio" | "practice" | "settings";
