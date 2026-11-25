@@ -28,7 +28,7 @@ if (isNativeApp()) {
 
 // The Foldkit shell draws the page; React, started beside it, draws the screens that are still React into the shell's slots.
 Runtime.run(shellApplication(document.getElementById("root")), {
-  flags: Effect.sync((): Flags => ({ breakpoint: breakpointNow(), world: readWorld() })),
+  flags: Effect.sync((): Flags => ({ breakpoint: breakpointNow(), world: readWorld(), touch: window.matchMedia("(pointer: coarse)").matches })),
 });
 
 const reactRoot = document.createElement("div");

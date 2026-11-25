@@ -13,6 +13,7 @@ import { UrlRequest } from "foldkit/navigation";
 import { Url } from "foldkit/url";
 import * as Auth from "../auth/model";
 import * as Practice from "../practice/model";
+import * as Studio from "../studio/model";
 
 export const Breakpoint = Schema.Literals(["sm", "md", "lg"]);
 export type Breakpoint = typeof Breakpoint.Type;
@@ -75,10 +76,14 @@ export const Model = Schema.Struct({
   practice: Schema.Option(Practice.Model),
   /** The sign-in screen, while it is open. */
   auth: Schema.Option(Auth.Model),
+  /** The Studio frame, while a Studio page is open. */
+  studio: Schema.Option(Studio.Model),
+  /** A touch screen gets bigger buttons. */
+  touch: Schema.Boolean,
 });
 export type Model = typeof Model.Type;
 
-export const Flags = Schema.Struct({ breakpoint: Breakpoint, world: World });
+export const Flags = Schema.Struct({ breakpoint: Breakpoint, world: World, touch: Schema.Boolean });
 export type Flags = typeof Flags.Type;
 
 export const Message = defineMessageUnion({
@@ -124,5 +129,6 @@ export const Message = defineMessageUnion({
   // The Practice screen
   GotPracticeMessage: { message: Practice.Message },
   GotAuthMessage: { message: Auth.Message },
+  GotStudioMessage: { message: Studio.Message },
 });
 export type Message = typeof Message.Type;
