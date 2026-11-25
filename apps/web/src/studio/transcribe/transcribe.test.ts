@@ -109,10 +109,10 @@ describe("view", () => {
 
 describe("in Studio", () => {
   test("opens with its tool, keeps it while it stays, and starts afresh when the other one opens", () => {
-    const studio = studioInit({ touch: false, tool: "dictate" }).model;
+    const studio = studioInit({ touch: false, tool: "dictate", search: "" }).model;
     expect(Option.map(studio.tool, (tool) => tool.dictate)).toEqual(Option.some(true));
-    expect(reflectTool(studio, "dictate")).toBe(studio);
-    expect(Option.map(reflectTool(studio, "transcribe").tool, (tool) => tool.dictate)).toEqual(Option.some(false));
-    expect(Option.isNone(reflectTool(studio, "gallery").tool)).toBe(true);
+    expect(reflectTool(studio, "dictate", "").model).toBe(studio);
+    expect(Option.map(reflectTool(studio, "transcribe", "").model.tool, (tool) => tool.dictate)).toEqual(Option.some(false));
+    expect(Option.isNone(reflectTool(studio, "gallery", "").model.tool)).toBe(true);
   });
 });

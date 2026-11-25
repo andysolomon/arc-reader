@@ -7,12 +7,10 @@ import { Mount } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import { defineView } from "foldkit/submodel";
 import { button } from "../../view/kit";
+import { FIELD, PANEL, errorNotice, field, recorder } from "../parts";
 import { AudioFile, Message, type Model } from "./model";
 
 type H = HtmlBuilder<Message>;
-
-export const FIELD = "w-full rounded-control border border-line bg-bg px-3 py-2.5 text-fg";
-export const PANEL = "rounded-panel border border-line bg-bg2 p-5 sm:p-6";
 
 /** Play a chosen or recorded file in the page, and let go of it when the preview goes. */
 export const PreviewFile = Mount.define("PreviewFile", {
@@ -28,28 +26,8 @@ export const PreviewFile = Mount.define("PreviewFile", {
     }),
 });
 
-const field = (h: H, label: string, control: Html): Html =>
-  h.label([h.Class("flex min-w-0 flex-col gap-2 text-sm")], [h.span([h.Class("text-fg2")], [label]), control]);
-
-const errorNotice = (h: H, error: string): ReadonlyArray<Html> =>
-  error ? [h.p([h.Role("alert"), h.Class("rounded-control border border-line bg-bg3 p-3 text-sm text-danger")], [error])] : [];
-
-/** The microphone's button and its seconds, as Studio's Recorder drew them. */
-const recorder = (model: Model, h: H): Html => {
-  const { mic } = model;
-  const recording = mic._tag === "Recording";
-  return h.div([h.Class("flex flex-col gap-2")], [
-    h.div([h.Class("flex flex-wrap items-center gap-3")], [
-      button(h, {
-        disabled: model.work._tag !== "Idle" && !recording,
-        loading: mic._tag === "Starting" || mic._tag === "Finishing",
-        onClick: recording ? Message.ClickedStopRecording() : Message.ClickedRecord(),
-      }, [recording ? "Stop recording" : "Record microphone"]),
-      ...(recording ? [h.span([h.Role("status"), h.Class("text-sm text-fg2")], [`Recording · ${mic.seconds}s`])] : []),
-    ]),
-    ...errorNotice(h, model.micError),
-  ]);
-};
+const recorderOf = (model: Model, h: H): Html =>
+  recorder(h, { mic: model.mic, disabled: model.work._tag !== "Idle", error: model.micError, onRecord: Message.ClickedRecord(), onStop: Message.ClickedStopRecording() });
 
 const transcript = (model: Model, h: H, segments: number): ReadonlyArray<Html> => {
   const empty = !model.text.trim();
@@ -80,7 +58,7 @@ export const view = defineView<Model, Message>((model, h): Html => {
         : "Turn an audio or video file into editable text and timed subtitles."]),
     ]),
     model.dictate
-      ? recorder(model, h)
+      ? recorderOf(model, h)
       : field(h, "Audio or video file", h.input([
         h.Class(FIELD), h.Type("file"), h.Accept("audio/*,video/*"), h.Disabled(busy),
         h.OnFileChange((files) => Message.ChoseFile({ file: Option.fromNullishOr(files[0]) })),

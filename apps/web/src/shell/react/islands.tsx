@@ -7,7 +7,7 @@
 import { StrictMode, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { Route, Router, Routes, useLocation, useParams, useSearchParams, type NavigationType } from "react-router-dom";
+import { Route, Router, Routes, useLocation, useParams, type NavigationType } from "react-router-dom";
 import { MotionConfig } from "framer-motion";
 import { AvatarProvider } from "../../components/AvatarProvider";
 import { PlayerHost } from "../../components/PlayerHost";
@@ -21,10 +21,9 @@ import { LinuxPage } from "../../routes/Linux";
 import { Reader } from "../../routes/Reader";
 import { SettingsPage } from "../../routes/Settings";
 import { Dubbing } from "../../components/studio/Dubbing";
-import { RerecordVoice } from "../../components/studio/RerecordVoice";
 import { VoiceGallery } from "../../components/studio/VoiceGallery";
 import { VoiceWorkshop } from "../../components/studio/VoiceWorkshop";
-import { isFoldkitTool, toolOf } from "../../studio/tools";
+import { isFoldkitTool, rerecordingOf, toolOf } from "../../studio/tools";
 import { VoicesPage } from "../../routes/Voices";
 import { useLinkToasts } from "../../state/links";
 import * as history from "../history";
@@ -57,16 +56,14 @@ function Pages() {
   );
 }
 
-/** The selected Studio tool, under the shell's Studio frame. Transcribe and Dictate, and the model terms, are the frame's own. */
+/** The selected Studio tool, under the shell's Studio frame. Transcribe, Dictate, Re-record and the model terms are the frame's own. */
 function StudioTool() {
   const { tool } = useParams();
   const selected = toolOf(`/studio/${tool ?? ""}`);
-  // Voices links "Re-record" here with the clone's id.
-  const [params] = useSearchParams();
-  const rerecording = selected === "clone" ? params.get("voice") : null;
+  const { search } = useLocation();
   return (
     <>
-      {isFoldkitTool(selected) ? null : selected === "gallery" ? <VoiceGallery /> : rerecording ? <RerecordVoice key={rerecording} id={rerecording} /> : selected === "clone" || selected === "design" ? <VoiceWorkshop key={selected} mode={selected} /> : <Dubbing />}
+      {isFoldkitTool(selected) || rerecordingOf(selected, search) ? null : selected === "gallery" ? <VoiceGallery /> : selected === "clone" || selected === "design" ? <VoiceWorkshop key={selected} mode={selected} /> : <Dubbing />}
     </>
   );
 }

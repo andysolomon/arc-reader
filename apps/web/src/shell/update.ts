@@ -2,10 +2,11 @@
  * UPDATE and INIT for the shell. Pure: everything it wants done comes back as a Command.
  */
 import { Option } from "effect";
-import { Update } from "foldkit";
+import { Command, Update } from "foldkit";
 import { modifyFields } from "foldkit/struct";
 import type { Url } from "foldkit/url";
 import type { MicService } from "@readaloud/practice/mic";
+import type { RerecordMicService } from "../studio/rerecord/commands";
 import type { DictationMicService } from "../studio/transcribe/commands";
 import type * as AuthModel from "../auth/model";
 import * as Auth from "../auth/update";
@@ -21,7 +22,7 @@ import {
 import { Message, type Flags, type Model, type PlayerAction, type Shortcut } from "./model";
 import { isAuth, isLibrary, isPage, isPractice, isShare, isStudio } from "./routes";
 
-type Return = Update.Return<Model, Message, MicService | DictationMicService>;
+type Return = Update.Return<Model, Message, MicService | DictationMicService | RerecordMicService>;
 
 /** How long a note about saved audio stays up. */
 const AUDIO_NOTICE_MS = 6000;
@@ -40,6 +41,8 @@ export const toastOffset = (model: Model) => {
   if (model.breakpoint === "sm") return playing ? 184 : 96;
   return playing ? 156 : 24;
 };
+
+const searchOf = (url: Url) => Option.getOrElse(url.search, () => "");
 
 const pathOf = (url: Url) =>
   url.pathname + Option.match(url.search, { onNone: () => "", onSome: (search) => `?${search}` }) + Option.match(url.hash, { onNone: () => "", onSome: (hash) => `#${hash}` });
@@ -93,14 +96,22 @@ function arrive(model: Model, url: Url): Return {
     auth: (auth) => (!isAuth(pathname) ? Option.none() : Option.isSome(auth) ? auth : Option.some(Auth.init({ email: model.world.email ?? "", builtInProxy: model.world.builtInProxy }).model)),
     studio: (studio) => {
       if (!isStudio(pathname) || Option.isNone(studio)) return isStudio(pathname) ? studio : Option.none();
-      const reflected = Studio.reflectTool(studio.value, toolOf(pathname));
-      return reflected === studio.value ? studio : Option.some(reflected);
+      return studio;
     },
   });
   // Studio asks VoiceStudio what it is ready for as it opens.
   const studio = isStudio(pathname) && Option.isNone(next.studio)
-    ? Update.foldChildInit(Studio.init({ touch: model.touch, tool: toolOf(pathname) }), { toParentModel: (opened: StudioModel.Model) => modifyFields(next, { studio: () => Option.some(opened) }), toParentMessage: toStudio })
-    : { model: next, commands: [] };
+    ? Update.foldChildInit(Studio.init({ touch: model.touch, tool: toolOf(pathname), search: searchOf(url) }), { toParentModel: (opened: StudioModel.Model) => modifyFields(next, { studio: () => Option.some(opened) }), toParentMessage: toStudio })
+    : Option.isSome(next.studio)
+      // Studio follows the page to another tool, which may need to load what it shows.
+      ? (() => {
+        const reflected = Studio.reflectTool(next.studio.value, toolOf(pathname), searchOf(url));
+        return {
+          model: reflected.model === next.studio.value ? next : modifyFields(next, { studio: () => Option.some(reflected.model) }),
+          commands: (reflected.commands ?? []).map((command) => Command.mapMessage(command, toStudio)),
+        };
+      })()
+      : { model: next, commands: [] };
   const moved = pathname !== model.pathname;
   return {
     model: studio.model,
