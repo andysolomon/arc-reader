@@ -15,10 +15,13 @@ export async function setTheme(page: Page, theme: Theme) {
   }, theme);
 }
 
-/** Open the collapsible text box on Compose (the link field comes first) and fill it. */
+/** The two sides of the toggle inside Compose's field. "Text" may carry ", draft saved" after its name. */
+export const composeMode = (page: Page, mode: "Link" | "Text") => page.getByRole("radio", { name: new RegExp(`^${mode}`) });
+
+/** Switch Compose's field to text (it takes a link first) and fill it. */
 export async function composeText(page: Page, text: string) {
-  const toggle = page.getByRole("button", { name: "Type or paste text" });
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  const toggle = composeMode(page, "Text");
+  if ((await toggle.getAttribute("aria-checked")) !== "true") await toggle.click();
   await page.getByLabel("Text to read").fill(text);
 }
 

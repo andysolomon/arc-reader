@@ -8,6 +8,7 @@ for (const [name, [w, h]] of Object.entries(sizes)) {
   await page.goto("http://127.0.0.1:4173/");
   await page.waitForTimeout(400);
   await page.screenshot({ path: `/tmp/arc-shots/${name}-compose.png` });
+  await page.getByRole("radio", { name: /^Text/ }).click();
   await page.getByLabel("Text to read").fill(TEXT);
   await page.getByTestId("listen").click();
   await page.waitForURL(/\/read\//);

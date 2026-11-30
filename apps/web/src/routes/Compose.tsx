@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { AlignLeft, ChevronDown, Link2, Upload, X } from "lucide-react";
-import { Button, Chip, IconButton, TextArea, VoiceAvatar, VoiceServiceName, formatSpeed, cn } from "@readaloud/ui";
+import { Play, Upload, X } from "lucide-react";
+import { IconButton, VoiceAvatar, VoiceServiceName, cn } from "@readaloud/ui";
 import { voiceSource } from "../data/voices";
 import { PLACEHOLDERS } from "../data/sample";
 import { getVoice } from "../state/voices";
@@ -16,25 +16,26 @@ import { listenTo, openDocument, type Open } from "../lib/openDoc";
 import { finished, importPage, isContentsPage, nextUnread, shelves, useBooks } from "../state/books";
 import { isBookFile, readBookFile } from "../lib/bookFile";
 import type { Fetched } from "../lib/fetchUrl";
-import { SPEED_STEPS } from "@readaloud/ui";
 import { useClipboardImport } from "../hooks/useClipboardImport";
 import { useIsTouch } from "../hooks/useMedia";
 
 const DRAFT_KEY = "readaloud:draft";
-const TEXT_PANEL_ID = "compose-text";
+
+/** What the one field takes: an address to fetch, or the words themselves. */
+type Mode = "link" | "text";
 
 /**
- * Compose: a link field first, since most reading starts by pasting an address found elsewhere.
- * Pasting a link starts reading at once; pasting prose opens the text box instead. A link is a
- * link in the text box too: the page is fetched, the address is never read out as text.
+ * Compose: a question and one field under it, drawn as a rule with no box. The field takes a link
+ * first, since most reading starts by pasting an address found elsewhere, and switches to a text
+ * box from the two words at its end. Pasting a link opens it at once, so
+ * there is no button to press; pasting prose switches to the text box instead. A link is a link in
+ * the text box too: the page is fetched, the address is never read out as text.
  */
 export function Compose() {
   const clipboard = useClipboardImport();
   const navigate = useNavigate();
   const layout = useSettings((s) => s.composeLayout);
   const voice = getVoice(useSettings((s) => s.voice));
-  const speed = usePlayer((s) => s.speed);
-  const setSpeed = usePlayer((s) => s.setSpeed);
   const hasDoc = usePlayer((s) => !!s.doc);
   const create = useLibrary((s) => s.create);
   const touch = useIsTouch();
@@ -42,12 +43,12 @@ export function Compose() {
   const [url, setUrl] = useState("");
   const [text, setText] = useState(() => sessionStorage.getItem(DRAFT_KEY) ?? "");
   const [title, setTitle] = useState<string | undefined>();
-  const [textOpen, setTextOpen] = useState(() => !!sessionStorage.getItem(DRAFT_KEY)?.trim());
+  const [mode, setMode] = useState<Mode>(() => (sessionStorage.getItem(DRAFT_KEY)?.trim() ? "text" : "link"));
   const [ph, setPh] = useState(0);
   const [busy, setBusy] = useState<"fetch" | "listen" | null>(null);
   const linkRef = useRef<HTMLInputElement>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
-  const focusText = useRef(false);
+  const focusField = useRef(false);
 
   useEffect(() => {
     const t = setInterval(() => setPh((i) => (i + 1) % PLACEHOLDERS.length), 3400);
@@ -56,17 +57,18 @@ export function Compose() {
   useEffect(() => {
     sessionStorage.setItem(DRAFT_KEY, text);
   }, [text]);
+  const field = (m: Mode) => (m === "text" ? ta : linkRef).current;
   useEffect(() => {
-    if (textOpen && focusText.current) {
-      focusText.current = false;
-      ta.current?.focus();
-    }
-  }, [textOpen]);
+    if (!focusField.current) return;
+    focusField.current = false;
+    field(mode)?.focus();
+  }, [mode]);
 
-  const openText = (focus = true) => {
-    focusText.current = focus;
-    setTextOpen(true);
-    if (focus) ta.current?.focus();
+  /** Switch the field. The other one is not on the page yet, so it takes focus once it is. */
+  const show = (next: Mode, focus = true) => {
+    if (next === mode) return void (focus && field(mode)?.focus());
+    focusField.current = focus;
+    setMode(next);
   };
 
   const clearText = () => {
@@ -75,7 +77,7 @@ export function Compose() {
     ta.current?.focus();
   };
 
-  /** A pasted link opens paused; only Listen (or Enter) starts reading it. */
+  /** A pasted link opens paused; only Enter (or the field's Listen button) starts reading it. */
   const readLink = async (raw: string, go: Open) => {
     const input = raw.trim();
     if (!input || busy) return;
@@ -112,20 +114,20 @@ export function Compose() {
   const readLinkFromText = (link: string, go: Open) => {
     setText("");
     setTitle(undefined);
-    setTextOpen(false);
+    show("link", false);
     setUrl(link);
     return readLink(link, go);
   };
 
-  /** Visible text wins; otherwise the link; a hidden draft is read only when there is no link. */
+  /** Only the field on screen is read: a draft left behind in the text box waits for its own turn. */
   const listen = async () => {
     if (busy) return;
     const t = text.trim();
     const link = url.trim();
-    if (t && (textOpen || !link)) return isWebAddress(t) ? readLinkFromText(t, listenTo) : readText(t);
-    if (link) return readLink(link, listenTo);
+    if (mode === "text" && t) return isWebAddress(t) ? readLinkFromText(t, listenTo) : readText(t);
+    if (mode === "link" && link) return readLink(link, listenTo);
     toast("Paste a link or some text first");
-    linkRef.current?.focus();
+    field(mode)?.focus();
   };
 
   const submitLink = (e: FormEvent) => {
@@ -144,7 +146,7 @@ export function Compose() {
     }
     setText((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n\n${pasted}` : pasted));
     setTitle(undefined);
-    openText();
+    show("text");
   };
 
   const onTextPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -219,7 +221,7 @@ export function Compose() {
       }
       setText(await file.text());
       setTitle(file.name.replace(/\.txt$/i, ""));
-      openText();
+      show("text");
     } catch (e) {
       toast(e instanceof ReadError ? e.message : `Couldn't read ${file.name}`, EXPLAIN_MS);
     } finally {
@@ -235,7 +237,7 @@ export function Compose() {
     r.onload = () => {
       setText(String(r.result ?? ""));
       setTitle(file.name.replace(/\.(txt|md|markdown)$/i, ""));
-      openText();
+      show("text");
     };
     r.onerror = () => toast("Couldn't read that file");
     r.readAsText(file);
@@ -243,6 +245,14 @@ export function Compose() {
 
   const centered = layout !== "editorial";
   const fetching = busy === "fetch";
+  const hasInput = !!(mode === "text" ? text : url).trim();
+  const hint = fetching
+    ? `Fetching ${hostOf(normalizeUrl(url))}…`
+    : mode === "link"
+      ? "Reading starts as soon as you paste a link."
+      : touch
+        ? "Tap play when you're ready to listen."
+        : "Press ⌘↵ to listen.";
 
   return (
     <section
@@ -250,127 +260,116 @@ export function Compose() {
       className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto animate-fadein", centered ? "px-6 py-12" : "px-6 pb-12 pt-12 sm:px-16 sm:pt-[72px]")}
       style={{ paddingBottom: hasDoc ? 160 : undefined }}
     >
-      <div className={cn("flex w-full flex-col gap-3.5", centered ? "m-auto max-w-compose" : "mr-auto max-w-editorial")}>
-        <h1
-          className={cn("font-serif font-normal leading-[1.15] tracking-[-.01em] text-fg", centered ? "mb-2.5 text-center text-[30px]" : "mb-6 text-left text-[32px] sm:text-[44px]")}
-        >
+      <div className={cn("flex w-full flex-col", centered ? "m-auto max-w-compose" : "mr-auto max-w-editorial")}>
+        <h1 className={cn("mb-10 font-serif font-normal leading-[1.05] tracking-[-.025em] text-fg", centered ? "text-[44px]" : "text-[44px] sm:text-[56px]")}>
           What should I read to you?
         </h1>
 
-        <form onSubmit={submitLink} className="flex flex-col gap-2">
-          <motion.div layoutId="doc-surface" className="rounded-card">
-            <label
-              className={cn(
-                "flex h-[60px] items-center gap-3 rounded-card border bg-bg2 pl-5 pr-3 transition-colors duration-base focus-within:border-fg3",
-                fetching ? "border-fg3" : "border-line",
-              )}
-            >
-              <span className="grid shrink-0 text-fg2" aria-hidden>
-                {fetching ? <Spinner /> : <Link2 size={20} strokeWidth={1.5} />}
-              </span>
-              <input
-                ref={linkRef}
-                type="text"
-                inputMode="url"
-                autoComplete="off"
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                enterKeyHint="go"
-                autoFocus={!touch && !textOpen}
-                aria-label="Link to read"
-                aria-busy={fetching || undefined}
-                placeholder="Paste a link…"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                onPaste={onLinkPaste}
-                onKeyDown={onLinkKey}
-                disabled={busy === "listen" || clipboard.busy}
-                className="min-w-0 flex-1 border-0 bg-transparent font-serif text-[19px] text-fg outline-none placeholder:text-fg3"
+        <form onSubmit={submitLink}>
+          {/* No box: the field is a rule under the question, and the toggle is two words at its end. */}
+          <motion.div layoutId="doc-surface" className={cn("border-b transition-colors duration-base focus-within:border-fg", fetching ? "border-fg" : "border-fg3")}>
+            {mode === "text" && (
+              <textarea
+                ref={ta}
+                aria-label="Text to read"
+                value={text}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setTitle(undefined);
+                }}
+                onPaste={onTextPaste}
+                onKeyDown={onTextKey}
+                placeholder={PLACEHOLDERS[ph]}
+                rows={5}
+                className="block min-h-[160px] w-full resize-none border-0 bg-transparent p-0 font-serif text-[20px] leading-[1.6] text-fg outline-none placeholder:text-fg3"
               />
-            </label>
-          </motion.div>
-          <p className={cn("text-[13px] text-fg2", centered ? "text-center" : "text-left")}>
-            {fetching ? `Fetching ${hostOf(normalizeUrl(url))}…` : "Reading starts as soon as you paste a link."}
-          </p>
-        </form>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex h-[34px] cursor-pointer items-center gap-1.5 rounded-control border border-line bg-bg2 px-3 text-[13px] text-fg hover:bg-bg3 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent">
-            <span className="grid text-fg2">
-              <Upload size={16} strokeWidth={1.5} aria-hidden />
-            </span>
-            Upload file
-            <input type="file" accept=".txt,.md,.markdown,.pdf,.epub,text/plain,text/markdown,application/pdf,application/epub+zip" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} className="sr-only" />
-          </label>
-          <Button
-            leading={<AlignLeft size={16} strokeWidth={1.5} />}
-            trailing={<ChevronDown size={14} strokeWidth={1.5} className={cn("text-fg2 transition-transform duration-base motion-reduce:transition-none", textOpen && "rotate-180")} aria-hidden />}
-            onClick={() => (textOpen ? setTextOpen(false) : openText())}
-            aria-expanded={textOpen}
-            aria-controls={textOpen ? TEXT_PANEL_ID : undefined}
-            className={cn(textOpen && "bg-bg3")}
-          >
-            Type or paste text
-            {!textOpen && !!text.trim() && (
-              <>
-                <span className="ml-1 size-1.5 rounded-full bg-accent" aria-hidden />
-                <span className="sr-only">, draft saved</span>
-              </>
             )}
-          </Button>
-          <span className="flex-1" />
-          <Chip leading={<VoiceAvatar voice={voice} size={24} />} onClick={() => navigate("/voices")} aria-label={`Voice: ${voice.name} · ${voiceSource(voice)}. Change voice`}>
-            <VoiceServiceName source={voiceSource(voice)}>{voice.name}</VoiceServiceName>
-          </Chip>
-          <Chip
-            onClick={() => {
-              const i = SPEED_STEPS.indexOf(speed);
-              setSpeed(i === -1 ? 1 : SPEED_STEPS[(i + 1) % SPEED_STEPS.length]);
-            }}
-            aria-label={`Speed ${formatSpeed(speed)}. Tap to cycle`}
-            className="min-w-[58px]"
-          >
-            {formatSpeed(speed)}
-          </Chip>
-        </div>
-
-        {textOpen && (
-          <div id={TEXT_PANEL_ID} className="relative animate-rise">
-            <TextArea
-              ref={ta}
-              aria-label="Text to read"
-              value={text}
-              onChange={(e) => {
-                setText(e.target.value);
-                setTitle(undefined);
-              }}
-              onPaste={onTextPaste}
-              onKeyDown={onTextKey}
-              placeholder={PLACEHOLDERS[ph]}
-              rows={8}
-              className={cn(text && "pr-14")}
-            />
-            {text && (
-              <span className="absolute right-1.5 top-1.5">
-                <IconButton label="Clear text" size={44} round onClick={clearText}>
+            <div className="flex min-h-[52px] items-center gap-1 pb-1.5">
+              {mode === "link" ? (
+                <input
+                  ref={linkRef}
+                  type="text"
+                  inputMode="url"
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  enterKeyHint="go"
+                  autoFocus={!touch}
+                  aria-label="Link to read"
+                  aria-busy={fetching || undefined}
+                  placeholder="Paste a link…"
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  onPaste={onLinkPaste}
+                  onKeyDown={onLinkKey}
+                  disabled={busy === "listen" || clipboard.busy}
+                  className="h-11 min-w-0 flex-1 border-0 bg-transparent p-0 font-serif text-[24px] text-fg outline-none placeholder:text-fg3"
+                />
+              ) : (
+                <span className="flex-1" />
+              )}
+              {mode === "text" && text && (
+                <IconButton label="Clear text" size={36} round onClick={clearText} className="hit-44">
                   <X size={18} strokeWidth={1.5} aria-hidden />
                 </IconButton>
-              </span>
-            )}
-          </div>
-        )}
+              )}
+              <div role="radiogroup" aria-label="Read from" className={cn("flex shrink-0", !hasInput && busy === null && "-mr-2")}>
+                <ModeOption on={mode === "link"} onClick={() => show("link")}>
+                  Link
+                </ModeOption>
+                <ModeOption on={mode === "text"} onClick={() => show("text")} draft={mode === "link" && !!text.trim()}>
+                  Text
+                </ModeOption>
+              </div>
+              {busy !== null ? (
+                <span className="grid size-9 shrink-0 place-items-center text-fg2" aria-hidden>
+                  <Spinner />
+                </span>
+              ) : (
+                hasInput && (
+                  <IconButton label="Listen" size={36} round tone="accent" onClick={() => void listen()} disabled={clipboard.busy} data-testid="listen" className="hit-44 shrink-0 animate-fadein">
+                    <Play size={16} strokeWidth={1.5} fill="currentColor" className="translate-x-px" aria-hidden />
+                  </IconButton>
+                )
+              )}
+            </div>
+          </motion.div>
+          <p className="mt-3 text-[13px] text-fg2">{hint}</p>
+        </form>
 
-        <div className="mt-1 flex items-center gap-4">
-          <Button variant="primary" size="xl" onClick={() => void listen()} loading={busy !== null} disabled={clipboard.busy} data-testid="listen">
-            Listen
-            <span className="rounded-[6px] bg-black/15 px-2 py-1 font-mono text-[12px] font-medium" aria-hidden>
-              ⌘↵
+        <div className="mt-6 flex flex-col items-start text-[15px] text-fg2">
+          <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-3 rounded-control hover:text-fg focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent">
+            <Upload size={18} strokeWidth={1.5} className="shrink-0" aria-hidden />
+            <span>
+              <span className="text-fg">Upload a file</span> · PDF, EPUB or text
             </span>
-          </Button>
+            <input type="file" accept=".txt,.md,.markdown,.pdf,.epub,text/plain,text/markdown,application/pdf,application/epub+zip" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} className="sr-only" />
+          </label>
+          <button type="button" onClick={() => navigate("/voices")} aria-label={`Voice: ${voice.name} · ${voiceSource(voice)}. Change voice`} className="inline-flex min-h-[44px] items-center gap-3 rounded-control hover:text-fg">
+            <VoiceAvatar voice={voice} size={18} />
+            <span>
+              Read by <VoiceServiceName source={voiceSource(voice)}>{voice.name}</VoiceServiceName>
+            </span>
+          </button>
         </div>
       </div>
     </section>
+  );
+}
+
+/** One side of the field's toggle: a word, underlined when it is the side showing. A radio rather than a tab, since both sides fill the same field. */
+function ModeOption({ on, onClick, draft, children }: { on: boolean; onClick: () => void; /** Text is waiting on this side. */ draft?: boolean; children: ReactNode }) {
+  return (
+    <button type="button" role="radio" aria-checked={on} onClick={onClick} className={cn("hit-44 inline-flex h-9 items-center gap-1.5 px-2 text-[14px] transition-colors duration-fast", on ? "text-fg" : "text-fg2 hover:text-fg")}>
+      <span className={cn("border-b-2 pb-[3px]", on ? "border-accent" : "border-transparent")}>{children}</span>
+      {draft && (
+        <>
+          <span className="size-1.5 rounded-full bg-accent" aria-hidden />
+          <span className="sr-only">, draft saved</span>
+        </>
+      )}
+    </button>
   );
 }
 

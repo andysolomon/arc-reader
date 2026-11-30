@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "./fixtures";
-import { TEXT, composeText } from "./helpers";
+import { TEXT, composeMode, composeText } from "./helpers";
 
 async function pasteInto(page: Page, label: string, text: string) {
   await page.getByLabel(label).evaluate((target, text) => {
@@ -16,18 +16,43 @@ async function expectReading(page: Page, text = "The quick brown fox") {
 
 const playPause = (page: Page) => page.getByRole("region", { name: "Player" }).getByRole("button", { name: /^(Play|Pause)/ });
 
-test("the link field comes first and the text box stays folded away", async ({ page }) => {
+test("the field takes a link first and its toggle switches it to text", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByLabel("Link to read")).toBeVisible();
   await expect(page.getByLabel("Link to read")).toBeFocused();
   await expect(page.getByLabel("Text to read")).toHaveCount(0);
-  const toggle = page.getByRole("button", { name: "Type or paste text" });
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const field = page.locator("form").filter({ has: page.getByLabel("Link to read") });
+  await expect(field.getByRole("radiogroup", { name: "Read from" })).toBeVisible();
+  await expect(composeMode(page, "Link")).toHaveAttribute("aria-checked", "true");
+  await composeMode(page, "Text").click();
+  await expect(composeMode(page, "Text")).toHaveAttribute("aria-checked", "true");
   await expect(page.getByLabel("Text to read")).toBeFocused();
-  await toggle.click();
+  await expect(page.getByLabel("Link to read")).toHaveCount(0);
+  await composeMode(page, "Link").click();
   await expect(page.getByLabel("Text to read")).toHaveCount(0);
+  await expect(page.getByLabel("Link to read")).toBeFocused();
+});
+
+test("there is no Listen button until something is typed, and no speed control", async ({ page }) => {
+  await page.goto("/");
+  const compose = page.locator('[data-screen="compose"]');
+  await expect(compose.getByRole("button", { name: /^Speed/ })).toHaveCount(0);
+  await expect(page.getByTestId("listen")).toHaveCount(0);
+  await page.getByLabel("Link to read").fill("example.com/story");
+  await expect(page.getByTestId("listen")).toBeVisible();
+  await page.getByLabel("Link to read").fill("");
+  await composeText(page, "A few words.");
+  await expect(page.getByTestId("listen")).toBeVisible();
+});
+
+test("a draft left in the text box is marked on the toggle and is not read from the link field", async ({ page }) => {
+  await page.goto("/");
+  await composeText(page, "Keep this unfinished draft.");
+  await composeMode(page, "Link").click();
+  await expect(page.getByRole("radio", { name: /^Text\s*, draft saved$/ })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Paste a link or some text first" })).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
 });
 
 test("pasting a link opens it right away, paused", async ({ page }) => {
@@ -51,7 +76,7 @@ test("pasting prose into the link field opens the text box with it", async ({ pa
   await page.goto("/");
   await pasteInto(page, "Link to read", TEXT);
   await expect(page.getByLabel("Text to read")).toHaveValue(TEXT);
-  await expect(page.getByLabel("Link to read")).toHaveValue("");
+  await expect(page.getByLabel("Link to read")).toHaveCount(0);
   await page.getByTestId("listen").click();
   await expectReading(page);
 });
@@ -59,7 +84,7 @@ test("pasting prose into the link field opens the text box with it", async ({ pa
 test("a link pasted into the text box is fetched, not read out as text", async ({ page }) => {
   await page.route("https://example.com/story", (route) => route.fulfill({ contentType: "text/plain", headers: { "Access-Control-Allow-Origin": "*" }, body: TEXT }));
   await page.goto("/");
-  await page.getByRole("button", { name: "Type or paste text" }).click();
+  await composeMode(page, "Text").click();
   await pasteInto(page, "Text to read", "https://example.com/story");
   await expectReading(page);
   await expect(playPause(page)).toHaveAttribute("data-playing", "false");
@@ -83,7 +108,7 @@ test("a link pasted into a sentence stays part of the text", async ({ page }) =>
   await composeText(page, "The quick brown fox wrote about it here: ");
   await pasteInto(page, "Text to read", "https://example.com/story");
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByLabel("Link to read")).toHaveValue("");
+  await expect(page.getByLabel("Link to read")).toHaveCount(0);
   await expect(page.getByLabel("Text to read")).toHaveValue("The quick brown fox wrote about it here: ");
 });
 
@@ -109,9 +134,9 @@ test("a failed fetch keeps the link for another try", async ({ page }) => {
   await expect(page.getByLabel("Link to read")).toHaveValue("https://example.com/story");
 });
 
-test("Listen with nothing entered asks for a link or text", async ({ page }) => {
+test("Enter with nothing entered asks for a link or text", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("listen").click();
+  await page.getByLabel("Link to read").press("Enter");
   await expect(page.getByRole("status").filter({ hasText: "Paste a link or some text first" })).toBeVisible();
   await expect(page).toHaveURL(/\/$/);
 });
@@ -122,7 +147,7 @@ test("a draft reopens the text box on return", async ({ page }) => {
   await page.getByRole("link", { name: "Library", exact: true }).click();
   await page.getByRole("link", { name: "Compose", exact: true }).click();
   await expect(page.getByLabel("Text to read")).toHaveValue("Keep this unfinished draft.");
-  await expect(page.getByRole("button", { name: "Type or paste text" })).toHaveAttribute("aria-expanded", "true");
+  await expect(composeMode(page, "Text")).toHaveAttribute("aria-checked", "true");
 });
 
 test("the text box clears with one tap and stays cleared", async ({ page }) => {
