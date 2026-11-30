@@ -1,16 +1,19 @@
 import { bandInfo, type Band } from "@readaloud/practice/bands";
-import type { Passage } from "@readaloud/practice/passages";
+import type { WordResult } from "@readaloud/practice/hear";
+import { MARK_TEXT, markLine, missedLabel, type Marked } from "@readaloud/practice/marks";
 import { PRACTICE_PASSAGES } from "@readaloud/practice/practicePassages";
-import { dayOf, daysBetween } from "@readaloud/practice/score";
-import type { Round } from "@readaloud/practice/store";
+import type { BankWord, Round } from "@readaloud/practice/progress";
+import { daysBetween } from "@readaloud/practice/score";
+import { sentenceAround } from "@readaloud/practice/wordInfo";
 import { wordCount } from "@readaloud/practice/words";
+import type { Passage, PracticeWord } from "./model";
 
 /** Short level names for the home screen's four segments. */
 export const SHORT_BAND: Record<Band, string> = { "6-8": "6–8", "9-12": "9–12", college: "College", advanced: "Advanced" };
 export const bandTitle = (band: Band) => bandInfo(band).title;
 
 /** "Tap" on a touch screen, "Click" with a mouse or trackpad. */
-export const tap = () => (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches ? "Tap" : "Click");
+export const tap = (coarsePointer: boolean) => (coarsePointer ? "Tap" : "Click");
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
@@ -25,9 +28,15 @@ export function readingTime(text: string): string {
   return seconds < 60 ? `about ${seconds} sec` : `about ${Math.round(seconds / 60)} min`;
 }
 
-/** "Today", "Yesterday", the weekday within a week, then the date. */
-export function dayLabel(time: number, now = Date.now()): string {
-  const days = daysBetween(dayOf(time), dayOf(now));
+/** The local calendar day of `time`, as YYYY-MM-DD. */
+const dayOf = (time: number) => {
+  const d = new Date(time);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+/** "Today", "Yesterday", the weekday within a week, then the date. `today` is YYYY-MM-DD. */
+export function dayLabel(time: number, today: string): string {
+  const days = daysBetween(dayOf(time), today);
   if (days <= 0) return "Today";
   if (days === 1) return "Yesterday";
   const date = new Date(time);
@@ -52,3 +61,20 @@ export function headline(phrase: string): { head: string; rest: string } {
 }
 
 export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+
+export const toneOf = (verdict: Marked): PracticeWord["tone"] => (verdict === "mispronounced" ? "warm" : verdict === "substituted" ? "accent" : "plain");
+
+/** A marked word as something to practise, with the sentence it was read in. */
+export const practiceWord = (words: WordResult[], w: WordResult): PracticeWord => {
+  const verdict = w.verdict as Marked;
+  return { word: w.word, label: MARK_TEXT[verdict].label, tone: toneOf(verdict), line: markLine(verdict, w.heard), sentence: sentenceAround(words, w.index) };
+};
+
+/** A word from the bank as something to practise. */
+export const bankWord = (w: BankWord): PracticeWord => ({ word: w.word, label: missedLabel(w.missed), tone: "accent", line: "Listen to it, then try just this word." });
+
+/** "Missed once · today"; older misses just say how often. */
+export function missedWhen(w: BankWord, today: string): string {
+  const day = dayLabel(w.lastAt, today);
+  return day === "Today" || day === "Yesterday" ? `${missedLabel(w.missed)} · ${day.toLowerCase()}` : missedLabel(w.missed);
+}

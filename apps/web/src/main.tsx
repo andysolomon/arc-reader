@@ -1,8 +1,12 @@
-import React from "react";
-import ReactDOM from "react-dom/client";
-import App from "./App";
+import { Effect } from "effect";
+import { Runtime } from "foldkit";
 import { reloadOnNewBuild, reloadWhenIdle } from "./lib/appUpdate";
 import { isBundledApp, isNativeApp, lockZoom } from "./lib/native";
+import "./lib/practiceHost";
+import { shellApplication, type Flags } from "./shell/main";
+import { startIslands } from "./shell/react/islands";
+import { breakpointNow } from "./shell/subscriptions";
+import { readWorld } from "./shell/world";
 import { usePlayer } from "./state/player";
 import "./styles.css";
 
@@ -22,8 +26,12 @@ if (isNativeApp()) {
   });
 }
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
-);
+// The Foldkit shell draws the page; React, started beside it, draws the screens that are still React into the shell's slots.
+Runtime.run(shellApplication(document.getElementById("root")), {
+  flags: Effect.sync((): Flags => ({ breakpoint: breakpointNow(), world: readWorld(), touch: window.matchMedia("(pointer: coarse)").matches })),
+});
+
+const reactRoot = document.createElement("div");
+reactRoot.id = "react-root";
+document.body.appendChild(reactRoot);
+startIslands(reactRoot);

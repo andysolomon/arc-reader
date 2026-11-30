@@ -269,6 +269,80 @@ test("the level menu brings a passage at the new level", async ({ page }) => {
   await expect(page.locator("p.passage")).not.toHaveText("Finding a passage…");
 });
 
+/** A second of silence as a WAV file, for a voice that answers. */
+function silence(seconds = 1, rate = 8000): Buffer {
+  const data = Buffer.alloc(seconds * rate * 2);
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0); head.writeUInt32LE(36 + data.length, 4); head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22); head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write("data", 36); head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+
+test("hear it first: the voice reads the passage piece by piece, and pressing again stops it", async ({ page }) => {
+  await seed(page);
+  const calls = await mockApi(page);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  // This voice answers, so the passage is played rather than left to the browser's own voice.
+  await page.route("**/api/phonon/v1/audio/speech", async (route) => {
+    calls.speech.push(route.request().postDataJSON());
+    await route.fulfill({ status: 200, contentType: "audio/wav", body: silence() });
+  });
+  await page.goto("/");
+  const hear = page.getByRole("button", { name: "Hear it first" });
+  await expect(hear).toHaveAttribute("aria-pressed", "false");
+  await hear.click();
+  // Sound has begun: the button offers Stop. The passage's 75 words go to the voice as two pieces.
+  const stop = page.getByRole("region", { name: "Next passage" }).getByRole("button", { name: "Stop" });
+  await expect(stop).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => calls.speech.length).toBe(2);
+  expect(calls.speech.map((c) => c.input).join(" ")).toBe(PASSAGE);
+  // Left alone, it plays to the end and the button goes back.
+  await expect(hear).toBeVisible({ timeout: 10_000 });
+
+  // Pressing it while it plays stops it; so does starting to read.
+  await hear.click();
+  await expect(stop).toBeVisible();
+  await stop.click();
+  await expect(hear).toHaveAttribute("aria-pressed", "false");
+  await page.getByRole("button", { name: "Start reading" }).click();
+  await page.getByRole("button", { name: "Hear it read first" }).click();
+  await expect(page.getByRole("button", { name: "Stop the voice" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Start recording" }).click();
+  await expect(page.getByRole("status", { name: /^Recording, \d+ seconds?$/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("try a word: a clean read counts toward mastering it, and a mastered word leaves the list", async ({ page }) => {
+  const now = Date.now();
+  // "children" is in what the speech server hears; two clean reads so far, so one more masters it.
+  await seed(page, { words: { children: { word: "children", missed: 1, clean: 2, lastAt: now } } });
+  const calls = await mockApi(page);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Words", exact: true }).click();
+  await page.getByRole("button", { name: /^children/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Practise children" });
+  await expect(sheet.getByRole("status")).toHaveText("Listen to it, then try just this word.");
+  await sheet.getByRole("button", { name: "Try this word" }).click();
+  await expect(sheet.getByRole("status")).toHaveText(/^Recording · \d+s\. Say just “children”, then stop\.$/);
+  await page.waitForTimeout(700);
+  await sheet.getByRole("button", { name: "Stop" }).click();
+  await expect(sheet.getByRole("status")).toHaveText("That's it. Counted as a clean read.");
+  await expect(sheet.getByRole("button", { name: "Try again" })).toBeVisible();
+  expect(calls.transcribe).toEqual(["fast"]);
+  // Kept on this device, in the form the app has always stored.
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("cadence:practice")!).state.words.children.clean)).toBe(3);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("tab", { name: "To practise · 0" })).toBeVisible();
+  await expect(page.getByText("Nothing to practise. Every word you missed is mastered.")).toBeVisible();
+  await page.getByRole("tab", { name: "Mastered · 1" }).click();
+  await expect(page.getByRole("region", { name: "Mastered words" }).getByRole("button", { name: /^children/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("served under /cadence/ as well: pages, assets and API calls stay under the path", async ({ page }) => {
   await seed(page);
   const calls = await mockApi(page);

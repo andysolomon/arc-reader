@@ -75,6 +75,8 @@ svg { flex-shrink: 0; }
 .tabular { font-variant-numeric: tabular-nums; }
 
 #root { min-height: 100dvh; display: flex; flex-direction: column; }
+/* A wrapper with no box of its own: the screen inside it is laid out as #root's child. */
+.app-screen { display: contents; }
 /* A phone-width column. Wider screens widen it, and a desktop adds a sidebar (see the end). */
 .shell, .screen { width: 100%; max-width: 480px; margin: 0 auto; }
 .shell { flex: 1; display: flex; flex-direction: column; }
