@@ -56,7 +56,7 @@ test("phone: opens on the Library, with the other screens as icons and Compose o
 
   await nav.getByRole("link", { name: "Compose", exact: true }).click();
   await expect(page).toHaveURL(/\/compose$/);
-  await expect(page.getByTestId("listen")).toBeVisible();
+  await expect(page.getByLabel("Link to read")).toBeVisible();
   await expect(nav.getByRole("link", { name: "Compose", exact: true })).toHaveAttribute("aria-current", "page");
 });
 
@@ -76,7 +76,7 @@ test("desktop: the sidebar is the library, and a document opens beside it", asyn
   // The front door is Compose here: the documents are already alongside it.
   await nav.getByRole("link", { name: "Compose", exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByTestId("listen")).toBeVisible();
+  await expect(page.getByLabel("Link to read")).toBeVisible();
   await expect(entry).not.toHaveAttribute("aria-current", "page");
   await entry.click();
   await page.waitForURL(/\/read\//);

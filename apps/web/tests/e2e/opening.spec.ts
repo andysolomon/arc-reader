@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "./fixtures";
-import { TEXT, composeText, seedLibrary } from "./helpers";
+import { TEXT, composeMode, composeText, seedLibrary } from "./helpers";
 import { buildEpub } from "../fixtures/epub";
 import { DECK, buildPdf } from "../fixtures/pdf";
 
@@ -77,7 +77,7 @@ test("a link pasted into Compose's link field opens paused", async ({ page }) =>
 
 test("a link pasted into Compose's text box opens paused", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Type or paste text" }).click();
+  await composeMode(page, "Text").click();
   await paste(page, LINK, "Text to read");
   await expectPaused(page, "The quick brown fox");
 });
