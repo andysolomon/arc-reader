@@ -1,7 +1,7 @@
 import { useState, type CSSProperties } from "react";
 import { Expand } from "lucide-react";
 import { cn } from "@readaloud/ui";
-import type { CoverEntry } from "../lib/coverProtocol";
+import type { CoverEntry, CoverHold } from "../lib/coverProtocol";
 
 /**
  * A cover: the title set in type over art drawn for it. The art has no lettering of its own,
@@ -24,6 +24,8 @@ export interface CoverProps {
   eyebrow: string;
   /** Beside the rule at the foot */
   foot?: string;
+  /** Why a queued cover is not being drawn, when it is waiting on more than its turn */
+  held?: CoverHold;
   onRetry?: () => void;
   /** Opens the cover full screen; offered once the art is in */
   onOpen?: () => void;
@@ -31,19 +33,31 @@ export interface CoverProps {
   style?: CSSProperties;
 }
 
-export function Cover({ cover, eyebrow, foot, onRetry, onOpen, className, style }: CoverProps) {
+/** What the foot says of a cover with no art yet. */
+function waitingWords(status: CoverEntry["status"], held: CoverHold | undefined): { foot: string; spoken: string } {
+  if (status === "generating") return { foot: "Drawing…", spoken: "is being drawn" };
+  if (held === "credits") return { foot: "Paused · no credits", spoken: "is waiting: the image service is out of credits" };
+  if (held === "limit") return { foot: "Paused · daily limit", spoken: "is waiting: today's limit on new covers is reached" };
+  if (held === "key") return { foot: "Paused · no model key", spoken: "is waiting: no model key is set in Settings" };
+  return { foot: "Cover queued", spoken: "is waiting to be drawn" };
+}
+
+export function Cover({ cover, eyebrow, foot, held, onRetry, onOpen, className, style }: CoverProps) {
   const [shown, setShown] = useState(false);
   const [broken, setBroken] = useState(false);
   const article = cover.kind === "article";
   const art = cover.status === "ready" && cover.url && !broken ? cover.url : null;
   const failed = cover.status === "failed" || broken;
+  const waiting = waitingWords(cover.status, held);
+  // The plotter: sweeping while the art is drawn, parked while it waits its turn, still while the queue is held.
+  const plot = failed ? "off" : cover.status === "generating" ? "run" : held === "credits" || held === "limit" || held === "key" ? "held" : "wait";
   return (
     <figure
       data-cover={cover.kind}
       data-cover-status={broken ? "failed" : cover.status}
       className={cn("group/cover relative m-0 mx-auto w-full overflow-hidden rounded-[10px] font-sans shadow-[0_1px_2px_rgba(0,0,0,.18),0_10px_28px_-12px_rgba(0,0,0,.35)]", className)}
       // Isolated, so the art multiplies onto this page and never onto whatever theme is behind it.
-      style={{ aspectRatio: "4 / 5", background: PAPER, color: INK, containerType: "inline-size", isolation: "isolate", ...style }}
+      style={{ aspectRatio: "4 / 5", background: PAPER, color: INK, containerType: "inline-size", isolation: "isolate", ["--cover-ink" as string]: INK, ["--cover-quiet" as string]: QUIET, ["--cover-cobalt" as string]: COBALT, ...style }}
     >
       {/* The words are the page's own title or heading, which follows as text: a screen reader hears it there, and the art's description here. */}
       <div className="absolute inset-0 flex flex-col" style={{ padding: "6.5cqw 6.7cqw 5.2cqw" }}>
@@ -62,18 +76,20 @@ export function Cover({ cover, eyebrow, foot, onRetry, onOpen, className, style 
               className={cn("cover-art absolute inset-0 size-full object-contain object-bottom transition-opacity duration-500 motion-reduce:transition-none", shown ? "opacity-100" : "opacity-0")}
             />
           ) : (
-            <div className="absolute inset-0 grid place-items-center">
-              <div className={cn("w-[62%]", !failed && "animate-pulse motion-reduce:animate-none")} style={{ aspectRatio: "1", borderRadius: "50%", border: `1px dashed ${failed ? RULE : QUIET}`, opacity: failed ? 1 : 0.55 }} />
+            <div aria-hidden data-plot={plot} className="cover-plot">
+              <i className="cover-plot-grid" />
+              {plot === "run" && <><i className="cover-plot-tone" /><i className="cover-plot-tone cover-plot-tone-deep" /></>}
+              {plot !== "off" && <i className="cover-plot-head" />}
             </div>
           )}
         </div>
         <div style={{ height: 1, background: RULE, margin: "2.6cqw 0 2.4cqw" }} />
         <div aria-hidden className="flex items-center justify-between font-mono uppercase" style={{ gap: "3cqw", fontSize: "2.3cqw", letterSpacing: "0.14em", color: QUIET }}>
           <span className="min-w-0 truncate">{foot}</span>
-          <span className="shrink-0">{failed ? "No cover art" : art ? (article ? "Article" : "Section") : cover.status === "generating" ? "Drawing…" : "Cover queued"}</span>
+          <span className="shrink-0">{failed ? "No cover art" : art ? (article ? "Article" : "Section") : waiting.foot}</span>
         </div>
       </div>
-      {!art && <figcaption className="sr-only">{failed ? `The cover for ${cover.heading} could not be drawn.` : `The cover for ${cover.heading} is being drawn.`}</figcaption>}
+      {!art && <figcaption className="sr-only">{failed ? `The cover for ${cover.heading} could not be drawn.` : `The cover for ${cover.heading} ${waiting.spoken}.`}</figcaption>}
       {art && onOpen && (
         <button
           type="button" onClick={onOpen} aria-label={`View the cover for ${cover.heading} full screen`}

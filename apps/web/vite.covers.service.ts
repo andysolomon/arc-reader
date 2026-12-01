@@ -5,8 +5,9 @@ import { writePrivate } from "./vite.files";
 import { Clock, Context, Effect, Layer, Option, Queue, Schedule, Schema, Semaphore } from "effect";
 import type { DocRecord } from "./src/lib/db";
 import { ARTICLE_COVER, COVER_STYLE, coverPlan, type CoverSection } from "./src/lib/covers";
-import type { CoverLibrary, DocCovers } from "./src/lib/coverProtocol";
+import type { CoverHold, CoverLibrary, DocCovers } from "./src/lib/coverProtocol";
 import { coverPrompt, directionMessages, excerpt, type ArtDirection, type DirectionRequest } from "./vite.covers.prompt";
+import { cleanSvg, svgMessages } from "./vite.covers.svg";
 
 /**
  * Covers for the library: one for every article and one for every section under a heading.
@@ -25,6 +26,11 @@ export class ImageError extends Schema.TaggedError<ImageError>()("ImageError", {
   message: Schema.String,
   /** Refused before any work was done (rate limit, server error), so asking again is not billed twice */
   retryable: Schema.Boolean,
+  /**
+   * Turned away for a reason that is the same for every cover: the account has no credits, or is
+   * over its rate. Nothing was drawn or billed, and the next cover would be told the same.
+   */
+  hold: Schema.optional(Schema.Literals(["credits", "busy", "key"])),
 }) {}
 
 export class CoversUnavailable extends Schema.TaggedError<CoversUnavailable>()("CoversUnavailable", {
@@ -42,13 +48,22 @@ export interface CoverConfig {
   /** Where manifests, art and the day's count are kept */
   directory: string;
   enabled: boolean;
+  /**
+   * Who draws: a text model on OpenCode Go, drawing SVG under the chat subscription, or
+   * OpenAI's image model, billed per picture.
+   */
+  artist: "opencode" | "openai";
+  /** OpenAI's key, for the `openai` artist; the OpenCode key is the one the summaries use */
   apiKey: string;
   baseUrl: string;
+  /** The model that draws: an image model for `openai`, a chat model for `opencode` */
   model: string;
+  /** Models whose art for the same text is kept rather than drawn again: the other artist's */
+  reuse: string[];
   size: string;
   quality: string;
-  /** How the art is kept: WebP is about a tenth the size of PNG for the same ink drawing */
-  format: "webp" | "png";
+  /** How the art is kept: SVG from a text model; WebP, about a tenth the size of PNG, from an image model */
+  format: "svg" | "webp" | "png";
   /** New pieces of art in any 24 hours; what is queued beyond it waits */
   dailyLimit: number;
   /** Pieces drawn at once */
@@ -57,6 +72,8 @@ export interface CoverConfig {
   directionModel: string;
   /** First wait before asking again after a rate limit or server error */
   retryDelayMs: number;
+  /** How long the queue stands still after the image service turns everything away, before one cover tries it again */
+  holdMs: { credits: number; busy: number; key: number };
 }
 
 const whole = (value: string | undefined, fallback: number, min: number, max: number) => {
@@ -65,19 +82,23 @@ const whole = (value: string | undefined, fallback: number, min: number, max: nu
 };
 
 export function coverConfig(env: Record<string, string | undefined>, directory: string): CoverConfig {
+  const artist = env.COVER_ARTIST === "openai" ? "openai" : "opencode";
   return {
     directory,
     enabled: !/^(?:off|0|false|no)$/i.test(env.COVERS ?? ""),
+    artist,
     apiKey: env.OPENAI_API_KEY ?? "",
     baseUrl: (env.OPENAI_URL || "https://api.openai.com").replace(/\/$/, "").replace(/\/v1$/, ""),
-    model: env.COVER_IMAGE_MODEL || "gpt-image-2",
+    model: artist === "openai" ? env.COVER_IMAGE_MODEL || "gpt-image-2" : env.COVER_SVG_MODEL || "gpt-6-luna",
+    reuse: [artist === "openai" ? env.COVER_SVG_MODEL || "gpt-6-luna" : env.COVER_IMAGE_MODEL || "gpt-image-2"],
     size: env.COVER_IMAGE_SIZE || "1024x1024",
     quality: env.COVER_IMAGE_QUALITY || "low",
-    format: env.COVER_IMAGE_FORMAT === "png" ? "png" : "webp",
+    format: artist === "opencode" ? "svg" : env.COVER_IMAGE_FORMAT === "png" ? "png" : "webp",
     dailyLimit: whole(env.COVER_DAILY_LIMIT, 200, 0, 100_000),
     workers: whole(env.COVER_WORKERS, 1, 1, 4),
     directionModel: env.COVER_DIRECTION_MODEL || "muse-spark-1.3-contributor",
     retryDelayMs: 2000,
+    holdMs: { credits: 5 * 60_000, busy: 60_000, key: 60_000 },
   };
 }
 
@@ -137,10 +158,12 @@ const Usage = Schema.Struct({ drawn: Schema.Array(Schema.Number) });
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const HEX = /^[a-f0-9]{64}$/;
-const IMAGE_NAME = /^[a-f0-9]{64}-[a-f0-9-]{36}\.(?:png|webp)$/;
+const IMAGE_NAME = /^[a-f0-9]{64}-[a-f0-9-]{36}\.(?:png|webp|svg)$/;
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 /** The bytes are the kind of picture that was asked for, whatever the answer called them. */
-const pictured = (bytes: Buffer, format: "webp" | "png") => format === "png"
+const pictured = (bytes: Buffer, format: CoverConfig["format"]) => format === "svg"
+  ? bytes.subarray(0, 5).toString("latin1") === "<svg "
+  : format === "png"
   ? bytes.subarray(0, 8).equals(PNG)
   : bytes.subarray(0, 4).toString("latin1") === "RIFF" && bytes.subarray(8, 12).toString("latin1") === "WEBP";
 
@@ -150,7 +173,7 @@ export class CoverFiles extends Context.Service<CoverFiles, {
   removeManifest(docId: string): Effect.Effect<void, CoverStorageError>;
   sheet(asset: string): Effect.Effect<Option.Option<Sheet>, CoverStorageError>;
   /** Saves the art, then the sheet that points to it: a sheet never names a missing picture. */
-  saveArt(sheet: Omit<Sheet, "image">, bytes: Uint8Array, format: "webp" | "png"): Effect.Effect<Sheet, CoverStorageError>;
+  saveArt(sheet: Omit<Sheet, "image">, bytes: Uint8Array, format: CoverConfig["format"]): Effect.Effect<Sheet, CoverStorageError>;
   image(name: string): Effect.Effect<Option.Option<Buffer>>;
   readonly usage: Effect.Effect<ReadonlyArray<number>, CoverStorageError>;
   saveUsage(drawn: ReadonlyArray<number>): Effect.Effect<void, CoverStorageError>;
@@ -206,6 +229,16 @@ export class CoverFiles extends Context.Service<CoverFiles, {
 // The image model
 
 const ImageAnswer = Schema.Struct({ data: Schema.Array(Schema.Struct({ b64_json: Schema.String })) });
+const OVER_RATE = "OpenAI image quota or rate limit reached. Retry later.";
+/** A 429 that waiting will not cure: the account has run out of money. Only its kind is read; its words are never passed on. */
+const spent = (body: unknown) => {
+  const error = (body as { error?: { type?: unknown; code?: unknown } } | null)?.error;
+  return [error?.type, error?.code].some((kind) => typeof kind === "string" && /insufficient_quota|credit_balance_exhausted|billing_hard_limit_reached/.test(kind));
+};
+
+const ChatAnswer = Schema.Struct({
+  choices: Schema.Array(Schema.Struct({ message: Schema.Struct({ content: Schema.String }) })),
+});
 
 export class ImageModel extends Context.Service<ImageModel, {
   /** One picture for the prompt, in the format the settings name. Never retried here: the caller decides what is safe to ask twice. */
@@ -216,7 +249,7 @@ export class ImageModel extends Context.Service<ImageModel, {
     ImageModel,
     Effect.gen(function*() {
       const settings = yield* CoverSettings;
-      const refused = (message: string, retryable = false) => new ImageError({ message, retryable });
+      const refused = (message: string, retryable = false, hold?: "credits" | "busy") => new ImageError({ message, retryable, ...(hold ? { hold } : {}) });
       const generate = Effect.fn("ImageModel.generate")(function*(prompt: string) {
         const response = yield* Effect.tryPromise({
           try: (signal) => fetchImpl(`${settings.baseUrl}/v1/images/generations`, {
@@ -231,9 +264,14 @@ export class ImageModel extends Context.Service<ImageModel, {
           // The request may have been taken and billed before the line dropped: ask again only when told to.
           catch: () => refused("OpenAI could not be reached. Retry the cover."),
         });
+        if (response.status === 429) {
+          const body = yield* Effect.tryPromise(() => response.json() as Promise<unknown>).pipe(Effect.orElseSucceed(() => null));
+          return yield* spent(body)
+            ? refused("OpenAI has no credits left to draw with. Covers wait until credits are added.", false, "credits")
+            : refused(OVER_RATE, true, "busy");
+        }
         if (!response.ok) {
           return yield* response.status === 403 ? refused("OpenAI denied image access. Check image-model access for the API key, then retry.")
-            : response.status === 429 ? refused("OpenAI image quota or rate limit reached. Retry later.", true)
             : response.status === 400 ? refused("OpenAI declined to draw this cover.")
             : refused(`OpenAI image request failed (${response.status}). Retry the cover.`, response.status >= 500);
         }
@@ -248,6 +286,50 @@ export class ImageModel extends Context.Service<ImageModel, {
       return ImageModel.of({ generate });
     }),
   );
+
+  /**
+   * A chat model on OpenCode Go drawing the picture as SVG, with the key the summaries use. It is
+   * paid for by the subscription, not by the picture, so an unusable answer may be asked for again.
+   */
+  static readonly layerSvg = (keys: { key(): Promise<{ key: string }> }, upstream: string, fetchImpl: typeof fetch = fetch) => Layer.effect(
+    ImageModel,
+    Effect.gen(function*() {
+      const settings = yield* CoverSettings;
+      const base = upstream.replace(/\/$/, "");
+      const refused = (message: string, retryable = false, hold?: "credits" | "busy" | "key") => new ImageError({ message, retryable, ...(hold ? { hold } : {}) });
+      const unusable = () => refused("The drawing model returned no usable cover. Retry the cover.", true);
+      const generate = Effect.fn("ImageModel.generateSvg")(function*(prompt: string) {
+        const { key } = yield* Effect.tryPromise({ try: () => keys.key(), catch: () => refused("No OpenCode key is set. Add one in Settings.", false, "key") });
+        if (!key) return yield* refused("No OpenCode key is set. Add one in Settings.", false, "key");
+        const response = yield* Effect.tryPromise({
+          try: (signal) => fetchImpl(`${base}/v1/chat/completions`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "user-agent": "readaloud/0.1", "x-opencode-session": "readaloud-covers" },
+            body: JSON.stringify({ model: settings.model, max_tokens: 16_000, messages: svgMessages(prompt) }),
+            signal,
+          }),
+          catch: () => refused("OpenCode could not be reached. Retry the cover.", true),
+        });
+        if (!response.ok) {
+          return yield* response.status === 401 ? refused("OpenCode did not accept the key. Check it in Settings.", false, "key")
+            : response.status === 402 ? refused("OpenCode has no credits left to draw with. Covers wait until credits are added.", false, "credits")
+            : response.status === 429 ? refused("OpenCode's usage limit is reached for now. Covers carry on when it resets.", true, "busy")
+            : refused(`OpenCode request failed (${response.status}). Retry the cover.`, response.status >= 500);
+        }
+        const chat = yield* Effect.tryPromise({ try: () => response.json() as Promise<unknown>, catch: unusable })
+          .pipe(Effect.flatMap(Schema.decodeUnknownEffect(ChatAnswer)), Effect.mapError(unusable));
+        const svg = cleanSvg(chat.choices[0]?.message.content ?? "");
+        if (!svg) return yield* unusable();
+        return new Uint8Array(Buffer.from(svg, "utf8"));
+      }, Effect.timeoutOrElse({ duration: "240 seconds", orElse: () => Effect.fail(refused("The drawing model took too long. Retry the cover.", true)) }));
+      return ImageModel.of({ generate });
+    }),
+  );
+
+  /** No way to draw: every cover waits for a key. */
+  static readonly layerNone = Layer.succeed(ImageModel, ImageModel.of({
+    generate: () => Effect.fail(new ImageError({ message: "No OpenCode key is set. Add one in Settings.", retryable: false, hold: "key" })),
+  }));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -255,9 +337,6 @@ export class ImageModel extends Context.Service<ImageModel, {
 
 const DirectorAnswer = Schema.Struct({
   covers: Schema.Array(Schema.Struct({ key: Schema.String, subject: Schema.String, accent: Schema.String, alt: Schema.String })),
-});
-const ChatAnswer = Schema.Struct({
-  choices: Schema.Array(Schema.Struct({ message: Schema.Struct({ content: Schema.String }) })),
 });
 
 /** One line of a model's words, fit to go into a prompt or an alt attribute. */
@@ -349,9 +428,10 @@ const urlOf = (entry: Entry) => entry.status === "ready" && entry.image ? `/api/
 const altOf = (entry: Entry) => entry.direction?.alt
   || (entry.kind === "article" ? `Cover illustration for “${entry.heading}”` : `Illustration for the section “${entry.heading}”`);
 
-function wire(manifest: Manifest): DocCovers {
+function wire(manifest: Manifest, held: CoverHold | undefined): DocCovers {
   return {
     docId: manifest.docId, style: manifest.style, headings: manifest.headings,
+    ...(held && manifest.covers.some((entry) => entry.status === "queued") ? { held } : {}),
     covers: manifest.covers.map((entry) => {
       const url = urlOf(entry);
       return {
@@ -391,7 +471,8 @@ export class Covers extends Context.Service<Covers, {
       const images = yield* ImageModel;
       const director = yield* ArtDirector;
       const documents = yield* Documents;
-      const configured = settings.enabled && !!settings.apiKey;
+      // OpenCode's key is looked up when a cover is drawn, since it can be added in Settings at any time.
+      const configured = settings.enabled && (settings.artist === "opencode" || !!settings.apiKey);
 
       /** One writer at a time: phones, the library and the workers all change the same manifests. */
       const exclusive = Semaphore.withPermit(yield* Semaphore.make(1));
@@ -403,9 +484,14 @@ export class Covers extends Context.Service<Covers, {
       /** Art the director has been asked about. It is asked once: a cover it passed over is drawn from its text. */
       const asked = new Set<string>();
       let drawn = [...(yield* files.usage)];
-      let paused = false;
+      /** The day's limit is reached and something is waiting on it. */
+      let limited = false;
+      /** The image service is turning everything away: nothing is asked of it until `until`, then one cover tries. */
+      let stalled: { reason: "credits" | "busy" | "key"; until: number } | undefined;
+      const held = (): CoverHold | undefined => stalled?.reason ?? (limited ? "limit" : undefined);
 
-      const assetOf = (section: CoverSection) => sha256(JSON.stringify([COVER_STYLE, settings.model, settings.size, settings.quality, section.kind, section.path, section.body]));
+      const fingerprint = (section: CoverSection, model: string) => sha256(JSON.stringify([COVER_STYLE, model, settings.size, settings.quality, section.kind, section.path, section.body]));
+      const assetOf = (section: CoverSection) => fingerprint(section, settings.model);
 
       const store = Effect.fnUntraced(function*(manifest: Manifest) {
         yield* files.saveManifest(manifest);
@@ -419,6 +505,14 @@ export class Covers extends Context.Service<Covers, {
           yield* store({ ...manifest, covers: manifest.covers.map((entry) => matches(entry, manifest) ? { ...change(entry), updated: now } : entry) });
         }
       });
+      /** Turned away with every other cover: this one goes back in line, and the line waits. */
+      const stall = (job: Job, reason: "credits" | "busy" | "key") => exclusive(Effect.gen(function*() {
+        yield* amend(
+          (entry, manifest) => manifest.docId === job.docId && entry.key === job.key && entry.asset === job.asset && entry.status === "generating",
+          ({ error: _error, ...entry }) => ({ ...entry, status: "queued" as const }),
+        );
+        stalled = { reason, until: (yield* Clock.currentTimeMillis) + settings.holdMs[reason] };
+      }));
       const failed = (job: Job, message: string) => exclusive(amend(
         (entry, manifest) => manifest.docId === job.docId && entry.key === job.key && entry.asset === job.asset && entry.status === "generating",
         ({ image: _image, ...entry }) => ({ ...entry, status: "failed" as const, error: message }),
@@ -430,10 +524,20 @@ export class Covers extends Context.Service<Covers, {
       );
 
       // A request cut off by a restart may already have been billed, so it waits for someone to ask again.
+      // One that was turned away over quota never was: it goes back in line, as it would now.
+      const turnedAway = (entry: Entry) => entry.status === "failed" && entry.error === OVER_RATE;
       for (const manifest of yield* files.manifests) {
         manifests.set(manifest.docId, manifest);
-        if (manifest.covers.some((entry) => entry.status === "generating")) {
-          yield* store({ ...manifest, covers: manifest.covers.map((entry) => entry.status === "generating" ? { ...entry, status: "failed" as const, error: INTERRUPTED } : entry) });
+        if (manifest.covers.some((entry) => entry.status === "generating" || turnedAway(entry))) {
+          yield* store({
+            ...manifest,
+            covers: manifest.covers.map((entry) => {
+              if (entry.status === "generating") return { ...entry, status: "failed" as const, error: INTERRUPTED };
+              if (!turnedAway(entry)) return entry;
+              const { error: _error, ...rest } = entry;
+              return { ...rest, status: "queued" as const };
+            }),
+          });
         }
       }
 
@@ -445,14 +549,21 @@ export class Covers extends Context.Service<Covers, {
         const covers: Entry[] = [];
         for (const section of plan.sections) {
           const asset = assetOf(section);
+          // Art the other artist drew from this same text is kept: switching who draws redraws nothing already paid for.
+          const assets = [asset, ...settings.reuse.map((model) => fingerprint(section, model))];
           const place = { key: section.key, kind: section.kind, heading: section.heading, level: section.level, path: section.path, ordinal: section.ordinal, parent: section.parent, asset };
-          const before = previous?.covers.find((entry) => entry.key === section.key && entry.asset === asset);
+          const before = previous?.covers.find((entry) => entry.key === section.key && assets.includes(entry.asset));
           // Nothing under the heading: say so, and draw nothing made up from the heading alone.
           if (!section.body.trim()) { covers.push({ ...place, status: "blocked", updated: before?.updated ?? now }); continue; }
-          if (before && before.status !== "blocked" && !(retry && before.status === "failed")) { covers.push({ ...before, ...place }); continue; }
+          if (before && before.status !== "blocked" && !(retry && before.status === "failed")) {
+            // Picked up to be drawn for the other artist: it goes back in line, to be drawn for this one.
+            covers.push(before.asset !== asset && before.status === "generating" ? { ...before, ...place, status: "queued" } : { ...before, ...place });
+            continue;
+          }
           // Asked for again by hand: the director gets another say too.
           asked.delete(asset);
-          const sheet = yield* files.sheet(asset);
+          let sheet = Option.none<Sheet>();
+          for (const candidate of assets) if (Option.isNone(sheet)) sheet = yield* files.sheet(candidate);
           covers.push(Option.isSome(sheet)
             ? { ...place, status: "ready", image: sheet.value.image, updated: now, ...(sheet.value.direction ? { direction: sheet.value.direction } : {}) }
             : { ...place, status: "queued", updated: now, ...(before?.direction ? { direction: before.direction } : {}) });
@@ -490,9 +601,11 @@ export class Covers extends Context.Service<Covers, {
             if (!best || before(candidate, best) < 0) best = candidate;
           });
         }
-        if (!best) { paused = false; return { wait: Option.none<number>(), job: Option.none<Job>() }; }
+        if (!best) { limited = false; return { wait: Option.none<number>(), job: Option.none<Job>() }; }
+        const stillStalled = stalled ? stalled.until - (yield* Clock.currentTimeMillis) : 0;
+        if (stillStalled > 0) return { wait: Option.some(stillStalled), job: Option.none<Job>() };
         const wait = yield* allowance();
-        paused = wait > 0;
+        limited = wait > 0;
         if (wait > 0) return { wait: Option.some(wait), job: Option.none<Job>() };
         const job: Job = { docId: best.manifest.docId, key: best.entry.key, asset: best.entry.asset };
         drawing.add(job.asset);
@@ -534,14 +647,25 @@ export class Covers extends Context.Service<Covers, {
         const direction = entryNow()?.direction;
         const prompt = coverPrompt(title, section, direction, plan.sections.find((candidate) => candidate.key === section.parent && candidate.key !== ARTICLE_COVER));
         // Counted when asked, not when answered: a request that fails late may still have been billed.
-        yield* exclusive(Effect.gen(function*() {
-          drawn.push(yield* Clock.currentTimeMillis);
+        const counted = yield* exclusive(Effect.gen(function*() {
+          const at = yield* Clock.currentTimeMillis;
+          drawn.push(at);
           yield* files.saveUsage(drawn);
+          return at;
         }));
-        const bytes = yield* images.generate(prompt).pipe(Effect.retry(($) => $(Schedule.exponential(settings.retryDelayMs)).pipe(
-          Schedule.upTo({ times: 2 }),
-          Schedule.while(({ input }) => input.retryable),
-        )));
+        const bytes = yield* images.generate(prompt).pipe(
+          Effect.retry(($) => $(Schedule.exponential(settings.retryDelayMs)).pipe(
+            Schedule.upTo({ times: 2 }),
+            Schedule.while(({ input }) => input.retryable),
+          )),
+          // Turned away at the door: nothing was drawn, so it is not one of the day's.
+          Effect.tapError((error) => error.hold ? exclusive(Effect.gen(function*() {
+            const at = drawn.lastIndexOf(counted);
+            if (at >= 0) drawn.splice(at, 1);
+            yield* files.saveUsage(drawn);
+          })) : Effect.void),
+        );
+        stalled = undefined;
         const sheet = yield* files.saveArt({
           asset: job.asset, prompt, model: settings.model, size: settings.size, quality: settings.quality, style: COVER_STYLE,
           ...(direction ? { direction } : {}), createdAt: yield* Clock.currentTimeMillis,
@@ -554,12 +678,12 @@ export class Covers extends Context.Service<Covers, {
           const { wait, job } = yield* next;
           if (Option.isSome(job)) {
             yield* draw(job.value).pipe(
-              Effect.catchTag("ImageError", (error) => failed(job.value, error.message)),
+              Effect.catchTag("ImageError", (error) => error.hold ? stall(job.value, error.hold) : failed(job.value, error.message)),
               Effect.catchCause((cause) => Effect.logError("A cover could not be drawn", cause).pipe(Effect.andThen(failed(job.value, UNFINISHED)), Effect.ignore)),
               Effect.ensuring(Effect.sync(() => drawing.delete(job.value.asset))),
             );
           } else if (Option.isSome(wait)) {
-            // Over the day's limit: look again when it eases, or sooner if something changes.
+            // Over the day's limit, or turned away by the image service: look again when that eases, or sooner if something changes.
             yield* Effect.raceFirst(Effect.sleep(Math.min(wait.value, 60_000)), Queue.take(wake));
           } else {
             yield* Queue.take(wake);
@@ -574,7 +698,7 @@ export class Covers extends Context.Service<Covers, {
 
       return Covers.of({
         library: Effect.sync((): CoverLibrary => ({
-          configured, paused,
+          configured, paused: !!held(), ...(held() ? { held: held() } : {}),
           docs: Object.fromEntries([...manifests.values()].map((manifest) => {
             const article = manifest.covers[0];
             const url = urlOf(article);
@@ -586,13 +710,13 @@ export class Covers extends Context.Service<Covers, {
         })),
         document: (docId) => Effect.suspend(() => {
           const manifest = manifests.get(docId);
-          return manifest ? Effect.succeed(wire(manifest)) : Effect.fail(new DocumentMissing({ docId }));
+          return manifest ? Effect.succeed(wire(manifest, held())) : Effect.fail(new DocumentMissing({ docId }));
         }),
         ensure: Effect.fn("Covers.ensure")(function*(docId: string, retry = false) {
           if (!configured) return yield* new CoversUnavailable({ message: settings.enabled ? "OpenAI image generation is not configured on this server." : "Covers are switched off on this server." });
           const doc = yield* documents.get(docId);
           if (Option.isNone(doc)) return yield* new DocumentMissing({ docId });
-          return wire(yield* exclusive(reconcile(doc.value, retry)));
+          return wire(yield* exclusive(reconcile(doc.value, retry)), held());
         }),
         added: (doc) => configured ? exclusive(reconcile(doc, false)).pipe(Effect.asVoid) : Effect.void,
         changed: (doc) => Effect.suspend(() => configured && manifests.has(doc.id) ? exclusive(reconcile(doc, false)).pipe(Effect.asVoid) : Effect.void),

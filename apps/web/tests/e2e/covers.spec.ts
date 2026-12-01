@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "./fixtures";
 import { composeText } from "./helpers";
-import type { CoverEntry, CoverStatus, DocCovers } from "../../src/lib/coverProtocol";
+import type { CoverEntry, CoverHold, CoverStatus, DocCovers } from "../../src/lib/coverProtocol";
 
 const ARTICLE = `# Bread Notes
 
@@ -18,14 +18,14 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 
 /** Answers /api/covers the way the server does, with the art's progress under the test's control. */
 async function coverServer(page: Page, start: CoverStatus = "ready") {
-  const state = { status: start as CoverStatus, ensures: [] as { docId: string; retry: boolean }[], docs: new Set<string>() };
+  const state = { status: start as CoverStatus, held: undefined as CoverHold | undefined, ensures: [] as { docId: string; retry: boolean }[], docs: new Set<string>() };
   const cover = (key: string, kind: CoverEntry["kind"], heading: string, ordinal: number): CoverEntry => ({
     key, kind, heading, path: kind === "article" ? [] : [heading], level: kind === "article" ? 0 : 2, ordinal, parent: kind === "article" ? "" : "article",
     status: state.status, alt: `An ink drawing for ${heading}.`, updated: 1,
     ...(state.status === "ready" ? { url: `/api/covers/images/${key}.png` } : {}), ...(state.status === "failed" ? { error: "OpenAI image quota or rate limit reached. Retry later." } : {}),
   });
   const covers = (docId: string): DocCovers => ({
-    docId, style: "field-notes-1", headings: 3,
+    docId, style: "field-notes-1", headings: 3, ...(state.held ? { held: state.held } : {}),
     covers: [cover("article", "article", "Bread Notes", -1), cover("s1", "section", "The starter", 1), cover("s2", "section", "Baking", 2)],
   });
   await page.route("**/api/covers/**", async (route) => {
@@ -93,6 +93,19 @@ test("a cover shows its title while the art is drawn, and the art when it arrive
   server.status = "ready";
   await expect(article).toHaveAttribute("data-cover-status", "ready", { timeout: 15_000 });
   await expect(page.locator("[data-cover=section][data-cover-status=ready]")).toHaveCount(2);
+});
+
+test("a cover waiting on more than its turn says what it waits on", async ({ page }) => {
+  const server = await coverServer(page, "queued");
+  server.held = "credits";
+  await read(page);
+  const article = page.locator("[data-cover=article]");
+  await expect(article).toHaveAttribute("data-cover-status", "queued");
+  await expect(article).toContainText("Paused · no credits");
+  await expect(article.locator("[data-plot]")).toHaveAttribute("data-plot", "held");
+  await expect(article.locator("figcaption")).toHaveText("The cover for Bread Notes is waiting: the image service is out of credits.");
+  // Nothing failed, so there is nothing to draw again: it carries on by itself.
+  await expect(article.getByRole("button", { name: "Draw again" })).toHaveCount(0);
 });
 
 test("a cover that could not be drawn offers to be drawn again", async ({ page }) => {

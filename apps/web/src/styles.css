@@ -77,6 +77,46 @@ body,
   filter: brightness(1.07) contrast(1.06);
 }
 
+/*
+ * A cover with no art yet: a plotter's page. A dot grid waits; while the art is drawn a cobalt
+ * head sweeps down and leaves a halftone behind it, clears, and passes again. Sizes are shares
+ * of the cover's width, as everything on a cover is.
+ */
+@property --plot-y { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
+@property --plot-ink { syntax: "<number>"; inherits: true; initial-value: 1; }
+.cover-plot { position: absolute; inset: 0; }
+.cover-plot > i { position: absolute; inset: 0; background-position: center; background-size: 2.2cqw 2.2cqw; }
+.cover-plot-grid { background-image: radial-gradient(circle, var(--cover-quiet) 0.19cqw, transparent 0.3cqw); opacity: 0.5; }
+.cover-plot[data-plot="off"] .cover-plot-grid { opacity: 0.28; }
+.cover-plot-tone {
+  background-image: radial-gradient(circle, var(--cover-ink) 0.38cqw, transparent 0.49cqw);
+  -webkit-mask: radial-gradient(circle 25cqw at 50% 50%, #000 99%, transparent);
+  mask: radial-gradient(circle 25cqw at 50% 50%, #000 99%, transparent);
+  clip-path: inset(0 0 calc(100% - var(--plot-y)) 0);
+  opacity: var(--plot-ink);
+}
+.cover-plot-tone-deep {
+  background-image: radial-gradient(circle, var(--cover-ink) 0.65cqw, transparent 0.76cqw);
+  -webkit-mask: radial-gradient(circle 15cqw at 50% 50%, #000 99%, transparent);
+  mask: radial-gradient(circle 15cqw at 50% 50%, #000 99%, transparent);
+}
+.cover-plot > .cover-plot-head { inset: auto 0 auto 0; top: var(--plot-y); height: 1px; background: var(--cover-cobalt); opacity: var(--plot-ink); }
+.cover-plot-head::before { content: ""; position: absolute; left: 0; top: 50%; width: 2.2cqw; height: 2.2cqw; background: var(--cover-cobalt); transform: translateY(-50%); }
+/* Held: the head is there, and does not stir. */
+.cover-plot[data-plot="held"] .cover-plot-head { opacity: 0.45; }
+/* Without motion the drawing state shows its halftone whole, the head at rest below it. */
+.cover-plot[data-plot="run"] { --plot-y: 100%; }
+@media (prefers-reduced-motion: no-preference) {
+  .cover-plot[data-plot="run"] { animation: cover-plot-pass 3.8s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+  .cover-plot[data-plot="wait"] .cover-plot-head { animation: cover-plot-wait 1.8s ease-in-out infinite alternate; }
+}
+@keyframes cover-plot-pass {
+  0% { --plot-y: 0%; --plot-ink: 1; }
+  78%, 88% { --plot-y: 100%; --plot-ink: 1; }
+  100% { --plot-y: 100%; --plot-ink: 0; }
+}
+@keyframes cover-plot-wait { from { opacity: 1; } to { opacity: 0.25; } }
+
 /* Stays in the reader chrome while a summary is generated, including mid-playback. */
 .summary-processing-track {
   position: relative;
