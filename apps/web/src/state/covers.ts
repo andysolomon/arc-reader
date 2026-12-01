@@ -10,7 +10,7 @@ export const coverPending = (cover: Pick<CoverEntry, "status">) => cover.status 
 interface CoverState {
   /** Whether the server can draw covers; null until it has said. */
   configured: boolean | null;
-  /** The day's limit on new art is reached; what is queued waits. */
+  /** Nothing is being drawn though covers are queued: the day's limit, or the image service turning them away. */
   paused: boolean;
   /** Each document's article cover, for the Library. */
   shelf: Record<string, CoverSummary>;
@@ -129,7 +129,8 @@ export function useDocCovers(docId: string | undefined, version: string, enabled
       if (!alive || useCovers.getState().configured === false) return;
       // Not on the server yet (it syncs within seconds of being added): ask again shortly.
       if (!found) { if (tries++ < 5) again(true, 4000); return; }
-      if (found.covers.some(coverPending)) again(false, 4000);
+      // Held covers move only when the limit eases or credits are added: look in on them now and then.
+      if (found.covers.some(coverPending)) again(false, found.held ? 30_000 : 4000);
     };
     void follow(true);
     return () => { alive = false; clearTimeout(timer); };

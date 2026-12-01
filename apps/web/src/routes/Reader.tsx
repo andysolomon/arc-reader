@@ -146,7 +146,7 @@ export function Reader() {
     const sections = coversShown.covers.filter((cover) => cover.kind === "section" && cover.status !== "blocked");
     for (const [paragraph, key] of coverPlaces(doc.paragraphs, sections, coversShown.headings)) {
       const cover = sections.find((section) => section.key === key)!;
-      inserts.set(paragraph, <Cover cover={cover} {...coverWords(cover)} onRetry={redraw} onOpen={() => setViewing(cover.key)} className="max-w-[18rem] font-sans" />);
+      inserts.set(paragraph, <Cover cover={cover} {...coverWords(cover)} held={coversShown.held} onRetry={redraw} onOpen={() => setViewing(cover.key)} className="max-w-[18rem] font-sans" />);
     }
     return inserts;
   }, [coversShown, doc, ready, focus]);
@@ -281,7 +281,7 @@ export function Reader() {
           {detailsRecord && !focus && !readingSummary && <VideoTranscript record={detailsRecord} />}
           {articleCover && (
             <div className="mb-9">
-              <Cover cover={articleCover} {...coverWords(articleCover)} onRetry={redraw} onOpen={() => setViewing(articleCover.key)} className="max-w-[21rem]" />
+              <Cover cover={articleCover} {...coverWords(articleCover)} held={coversShown?.held} onRetry={redraw} onOpen={() => setViewing(articleCover.key)} className="max-w-[21rem]" />
               {drawn.length > 1 && (
                 <button type="button" onClick={() => setViewing("grid")} className="mx-auto mt-3 flex items-center gap-1.5 rounded-pill border-0 bg-transparent px-3 py-1.5 font-sans text-[12px] text-fg2 hover:bg-bg3 hover:text-fg">
                   <Images size={14} strokeWidth={1.5} aria-hidden />

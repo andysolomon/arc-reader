@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import type { DocRecord } from "./src/lib/db";
 import type { CoverLibrary, DocCovers } from "./src/lib/coverProtocol";
 import { newDocRecord } from "./src/lib/docRecord";
@@ -42,9 +42,9 @@ afterEach(async () => {
 });
 
 // The fixture is a PNG; WebP, the default, has a test of its own.
-const config = (over: Partial<CoverConfig> = {}): CoverConfig => ({ ...coverConfig({ OPENAI_API_KEY: "secret", COVER_IMAGE_FORMAT: "png" }, directory), retryDelayMs: 1, ...over });
-function start(docs: DocRecord[], upstream: typeof fetch, over: Partial<CoverConfig> = {}, director?: Parameters<typeof coverRuntime>[0]["director"]) {
-  const runtime = coverRuntime({ config: config(over), documents: { documents: async () => docs }, fetch: upstream, ...(director ? { director } : {}) });
+const config = (over: Partial<CoverConfig> = {}): CoverConfig => ({ ...coverConfig({ COVER_ARTIST: "openai", OPENAI_API_KEY: "secret", COVER_IMAGE_FORMAT: "png" }, directory), retryDelayMs: 1, ...over });
+function start(docs: DocRecord[], upstream: typeof fetch, over: Partial<CoverConfig> = {}, director?: Parameters<typeof coverRuntime>[0]["director"], opencode?: Parameters<typeof coverRuntime>[0]["opencode"]) {
+  const runtime = coverRuntime({ config: config(over), documents: { documents: async () => docs }, fetch: upstream, ...(director ? { director } : {}), ...(opencode ? { opencode } : {}) });
   runtimes.push(runtime);
   return runtime;
 }
@@ -124,7 +124,7 @@ describe("covers for an article and each of its sections", () => {
   it("keeps the art as WebP unless told otherwise, and serves it as that", async () => {
     const webp = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBPVP8 ")]);
     const upstream = vi.fn(async () => Response.json({ data: [{ b64_json: webp.toString("base64") }] }));
-    const runtime = start([doc("a", "One paragraph only.")], upstream, { format: coverConfig({}, directory).format });
+    const runtime = start([doc("a", "One paragraph only.")], upstream, { format: coverConfig({ COVER_ARTIST: "openai" }, directory).format });
     await ensure(runtime, "a");
     const [cover] = (await settled(runtime, "a")).covers;
     expect(cover.url).toMatch(/\.webp$/);
@@ -263,6 +263,58 @@ describe("across restarts and limits", () => {
     expect(JSON.parse(await readFile(join(directory, "usage.json"), "utf8")).drawn).toHaveLength(2);
   });
 
+  it("holds the queue when the account is out of credits, fails nothing, and carries on when credits are back", async () => {
+    const broke = () => Response.json({ error: { type: "insufficient_quota", code: "credit_balance_exhausted", message: "account sk-leaked has no credits" } }, { status: 429 });
+    const upstream = vi.fn<typeof fetch>(async () => broke());
+    const runtime = start([doc("a")], upstream, { holdMs: { credits: 400, busy: 400, key: 400 } });
+    await ensure(runtime, "a");
+    await vi.waitFor(async () => expect((await library(runtime)).held).toBe("credits"));
+    const waiting = await covers(runtime, "a");
+    expect(waiting.held).toBe("credits");
+    expect(waiting.covers.every((c) => c.status === "queued" && !c.error)).toBe(true);
+    expect(JSON.stringify(waiting)).not.toContain("sk-leaked");
+    expect((await library(runtime)).paused).toBe(true);
+    // Asked once, not three times over, and it does not use up the day.
+    expect(upstream).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(await readFile(join(directory, "usage.json"), "utf8")).drawn).toEqual([]);
+    // One cover asks again now and then.
+    await vi.waitFor(() => expect(upstream.mock.calls.length).toBeGreaterThanOrEqual(2), { timeout: 5000 });
+    upstream.mockImplementation(async () => art());
+    const done = await settled(runtime, "a");
+    expect(done.covers.every((c) => c.status === "ready")).toBe(true);
+    expect(done.held).toBeUndefined();
+    expect((await library(runtime)).paused).toBe(false);
+    expect(JSON.parse(await readFile(join(directory, "usage.json"), "utf8")).drawn).toHaveLength(4);
+  });
+
+  it("holds the queue, too, when a rate limit outlasts its retries", async () => {
+    const upstream = vi.fn<typeof fetch>(async () => new Response("", { status: 429 }));
+    const runtime = start([doc("a", "One paragraph only.")], upstream, { holdMs: { credits: 400, busy: 400, key: 400 } });
+    await ensure(runtime, "a");
+    await vi.waitFor(async () => expect((await library(runtime)).held).toBe("busy"));
+    expect((await covers(runtime, "a")).covers[0]).toMatchObject({ status: "queued" });
+    expect(upstream).toHaveBeenCalledTimes(3);
+    upstream.mockImplementation(async () => art());
+    expect((await settled(runtime, "a")).covers[0].status).toBe("ready");
+  });
+
+  it("puts covers that an older server failed over quota back in line", async () => {
+    const first = start([doc("a", "One paragraph only.")], vi.fn(async () => new Response("", { status: 403 })));
+    await ensure(first, "a");
+    await settled(first, "a");
+    await first.dispose();
+    runtimes = [];
+    const [name] = await readdir(join(directory, "docs"));
+    const file = join(directory, "docs", name);
+    const saved = JSON.parse(await readFile(file, "utf8"));
+    saved.covers[0].error = "OpenAI image quota or rate limit reached. Retry later.";
+    await writeFile(file, JSON.stringify(saved));
+    const upstream = vi.fn(async () => art());
+    const second = start([doc("a", "One paragraph only.")], upstream);
+    expect((await settled(second, "a")).covers[0]).toMatchObject({ status: "ready" });
+    expect(upstream).toHaveBeenCalledTimes(1);
+  });
+
   it("ignores a saved manifest that no longer reads as one", async () => {
     const upstream = vi.fn(async () => art());
     const first = start([doc("a", "One paragraph only.")], upstream);
@@ -322,6 +374,100 @@ describe("art direction", () => {
     await ensure(runtime, "a");
     await settled(runtime, "a");
     expect(model).not.toHaveBeenCalled();
+  });
+});
+
+describe("drawn as SVG by a model on OpenCode Go", () => {
+  const drawing = `<svg viewBox="0 0 640 512">${Array.from({ length: 12 }, (_, i) => `<line x1="${i * 10}" y1="0" x2="${i * 10}" y2="90"/>`).join("")}<script>alert(1)</script></svg>`;
+  const chat = (content: string) => Response.json({ choices: [{ message: { content } }] });
+  const svgConfig = () => ({ ...coverConfig({}, directory), retryDelayMs: 1, holdMs: { credits: 400, busy: 400, key: 400 } });
+  const opencode = (key = "go-key") => ({ keys: { key: async () => ({ key }) }, upstream: "https://opencode.test/zen/go/" });
+
+  it("is the artist unless OpenAI is asked for, and needs no OpenAI key", () => {
+    expect(coverConfig({}, directory)).toMatchObject({ artist: "opencode", model: "gpt-6-luna", format: "svg" });
+    expect(coverConfig({ COVER_ARTIST: "openai" }, directory)).toMatchObject({ artist: "openai", model: "gpt-image-2", format: "webp" });
+  });
+
+  it("asks the chat model for a drawing, keeps only its lines, and serves it so it can run nothing", async () => {
+    const upstream = vi.fn<typeof fetch>(async () => chat(`Sure:\n${drawing}`));
+    const runtime = start([doc("a", "One paragraph only.")], upstream, svgConfig(), undefined, opencode());
+    await ensure(runtime, "a");
+    const [cover] = (await settled(runtime, "a")).covers;
+    expect(cover).toMatchObject({ status: "ready" });
+    expect(cover.url).toMatch(/\.svg$/);
+    const [url, init] = upstream.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://opencode.test/zen/go/v1/chat/completions");
+    expect((init.headers as Record<string, string>).authorization).toBe("Bearer go-key");
+    const body = JSON.parse(init.body as string);
+    expect(body.model).toBe("gpt-6-luna");
+    expect(body.messages[1].content).toContain("One paragraph only.");
+    const bytes = (await runtime.runPromise(Covers.use((service) => service.image(cover.url!.split("/").at(-1)!)))).pipe(Option.getOrThrow).toString("utf8");
+    expect(bytes.startsWith("<svg ")).toBe(true);
+    expect(bytes).not.toContain("script");
+
+    const middleware = coverMiddleware(runtime);
+    const server = createServer((req, res) => { req.url = req.url?.replace("/api/covers", ""); middleware(req, res, () => {}); });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const served = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${cover.url}`);
+    expect(served.headers.get("content-type")).toBe("image/svg+xml");
+    expect(served.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+  });
+
+  it("keeps art OpenAI drew for the same text, and draws only what changed", async () => {
+    const before = start([doc("a")], vi.fn(async () => art()));
+    await ensure(before, "a");
+    const drawn = await settled(before, "a");
+    await before.dispose();
+    runtimes = [];
+
+    const upstream = vi.fn<typeof fetch>(async () => chat(drawing));
+    const edited = text.replace("Steam lets the loaf rise", "Steam keeps the crust soft so the loaf can rise");
+    const after = start([doc("a", edited)], upstream, svgConfig(), undefined, opencode());
+    const kept = await ensure(after, "a");
+    // The starter and its feeding read as they did, so their PNGs stay; the edited section and the article are drawn anew.
+    expect(kept.covers.map((c) => c.status)).toEqual(["queued", "ready", "ready", "queued"]);
+    expect(kept.covers[1].url).toBe(drawn.covers[1].url);
+    const done = await settled(after, "a");
+    expect(done.covers.map((c) => c.url!.split(".").at(-1))).toEqual(["svg", "png", "png", "svg"]);
+    expect(upstream).toHaveBeenCalledTimes(2);
+    // Asked again, nothing more is drawn.
+    await ensure(after, "a");
+    expect(upstream).toHaveBeenCalledTimes(2);
+  });
+
+  it("draws, itself, the covers that were queued for OpenAI", async () => {
+    const before = start([doc("a")], vi.fn(async () => art()), { dailyLimit: 0 });
+    await ensure(before, "a");
+    await before.dispose();
+    runtimes = [];
+    const upstream = vi.fn<typeof fetch>(async () => chat(drawing));
+    const after = start([doc("a")], upstream, svgConfig(), undefined, opencode());
+    const done = await settled(after, "a");
+    expect(done.covers.map((c) => [c.status, c.url!.split(".").at(-1)])).toEqual(Array(4).fill(["ready", "svg"]));
+    expect(upstream).toHaveBeenCalledTimes(4);
+  });
+
+  it("asks again when the answer holds no drawing, and fails only after that", async () => {
+    const upstream = vi.fn<typeof fetch>(async () => chat("I would draw a clipboard."));
+    const runtime = start([doc("a", "One paragraph only.")], upstream, svgConfig(), undefined, opencode());
+    await ensure(runtime, "a");
+    expect((await settled(runtime, "a")).covers[0]).toMatchObject({ status: "failed", error: "The drawing model returned no usable cover. Retry the cover." });
+    expect(upstream).toHaveBeenCalledTimes(3);
+  });
+
+  it("holds the queue without a key, and at the subscription's usage limit", async () => {
+    const none = start([doc("a", "One paragraph only.")], vi.fn<typeof fetch>(async () => chat(drawing)), svgConfig(), undefined, opencode(""));
+    await ensure(none, "a");
+    await vi.waitFor(async () => expect((await covers(none, "a")).held).toBe("key"));
+    expect((await covers(none, "a")).covers[0].status).toBe("queued");
+
+    const upstream = vi.fn<typeof fetch>(async () => new Response("", { status: 429 }));
+    const limited = start([doc("b", "Another paragraph.")], upstream, { ...svgConfig(), directory: await mkdtemp(join(directory, "run-")) }, undefined, opencode());
+    await ensure(limited, "b");
+    await vi.waitFor(async () => expect((await covers(limited, "b")).held).toBe("busy"));
+    upstream.mockImplementation(async () => chat(drawing));
+    expect((await settled(limited, "b")).covers[0].status).toBe("ready");
   });
 });
 

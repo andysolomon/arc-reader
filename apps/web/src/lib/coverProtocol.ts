@@ -3,6 +3,12 @@
 /** `blocked`: nothing under the heading to draw from, so no art is made up for it. */
 export type CoverStatus = "queued" | "generating" | "ready" | "failed" | "blocked";
 
+/**
+ * Why queued covers are not being drawn: the day's limit on new art is reached, the drawing
+ * service's account is out of credits or has no key, or it is over its rate for the moment.
+ */
+export type CoverHold = "limit" | "credits" | "busy" | "key";
+
 export interface CoverEntry {
   key: string;
   kind: "article" | "section";
@@ -27,6 +33,8 @@ export interface DocCovers {
   style: string;
   /** Headings in the text these covers were made from, so the Reader can tell a rewrite apart */
   headings: number;
+  /** Set while this document's queued covers wait on something other than their turn */
+  held?: CoverHold;
   covers: CoverEntry[];
 }
 
@@ -41,7 +49,8 @@ export interface CoverSummary {
 export interface CoverLibrary {
   /** The server has a key to draw with and covers are switched on */
   configured: boolean;
-  /** Today's limit on new art is reached; what is queued waits */
+  /** Nothing is being drawn though covers are queued; `held` says why */
   paused: boolean;
+  held?: CoverHold;
   docs: Record<string, CoverSummary>;
 }

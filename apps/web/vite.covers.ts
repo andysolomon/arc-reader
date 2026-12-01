@@ -16,11 +16,16 @@ export interface CoverParts {
   fetch?: typeof fetch;
   /** Decides what each cover shows; without one, covers are drawn from their text alone */
   director?: Layer.Layer<ArtDirector, never, CoverSettings>;
+  /** Where the `opencode` artist draws: the summaries' key and endpoint */
+  opencode?: { keys: { key(): Promise<{ key: string }> }; upstream: string };
 }
 
-export function coverLayer({ config, documents, fetch: fetchImpl = fetch, director = ArtDirector.layerNone }: CoverParts) {
+export function coverLayer({ config, documents, fetch: fetchImpl = fetch, director = ArtDirector.layerNone, opencode }: CoverParts) {
+  const artist = config.artist === "openai" ? ImageModel.layerOpenAi(fetchImpl)
+    : opencode ? ImageModel.layerSvg(opencode.keys, opencode.upstream, fetchImpl)
+    : ImageModel.layerNone;
   return Covers.layer.pipe(
-    Layer.provide(Layer.mergeAll(CoverFiles.layer, ImageModel.layerOpenAi(fetchImpl), director, Documents.layerLibrary(documents))),
+    Layer.provide(Layer.mergeAll(CoverFiles.layer, artist, director, Documents.layerLibrary(documents))),
     Layer.provide(Layer.succeed(CoverSettings, config)),
   );
 }
@@ -72,7 +77,12 @@ export function coverMiddleware(runtime: CoverRuntime): Connect.NextHandleFuncti
         const bytes = await runtime.runPromise(Covers.use((covers) => covers.image(path.slice(8))));
         if (Option.isNone(bytes)) return sendJson(req, res, 404, { error: "Cover not found." });
         // A name is never reused for different art, so a phone may keep it for good.
-        res.writeHead(200, { "content-type": path.endsWith(".webp") ? "image/webp" : "image/png", "content-length": String(bytes.value.length), "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff" });
+        const type = path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".webp") ? "image/webp" : "image/png";
+        res.writeHead(200, {
+          "content-type": type, "content-length": String(bytes.value.length), "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff",
+          // A drawing is only ever lines: opened on its own, it may run nothing and load nothing.
+          ...(type === "image/svg+xml" ? { "content-security-policy": "default-src 'none'; sandbox" } : {}),
+        });
         res.end(bytes.value);
         return;
       }
@@ -107,11 +117,13 @@ type Library = CoverParts["documents"] & Parameters<typeof followLibrary>[1];
 export function articleCovers(env: Record<string, string>, library: Library): Plugin {
   const mount = (server: { middlewares: Connect.Server; httpServer?: { once(event: "close", listener: () => void): unknown } | null }) => {
     const directory = resolve(env.LIBRARY_DATA_DIR || ".readaloud-library");
+    // The key the summaries use, saved in Settings or given in the environment.
+    const opencode = { keys: new LlmKeyStore(directory, env.LLM_API_KEY || ""), upstream: env.LLM_URL || "https://opencode.ai/zen/go" };
     const started = coverRuntime({
       config: coverConfig(env, resolve(directory, "covers")),
       documents: library,
-      // The key the summaries use, saved in Settings or given in the environment.
-      director: ArtDirector.layerChat(new LlmKeyStore(directory, env.LLM_API_KEY || ""), env.LLM_URL || "https://opencode.ai/zen/go"),
+      director: ArtDirector.layerChat(opencode.keys, opencode.upstream),
+      opencode,
     });
     const unfollow = followLibrary(started, library);
     server.middlewares.use("/api/covers", coverMiddleware(started));
