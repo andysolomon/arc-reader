@@ -57,6 +57,17 @@ variable "voicestudio_cpus" {
   }
 }
 
+variable "voicestudio_replicas" {
+  type        = number
+  nullable    = false
+  default     = 1
+  description = "In-cluster VoiceStudio pods. 0 stops the overflow engine; readings it could take wait for the remote Mac."
+  validation {
+    condition     = contains([0, 1], var.voicestudio_replicas)
+    error_message = "voicestudio_replicas must be 0 or 1."
+  }
+}
+
 # kind load cannot import multi-platform images; the node pulls this one itself.
 variable "traefik_image" {
   type     = string
