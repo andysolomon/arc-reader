@@ -27,6 +27,13 @@ variable "voicestudio_image" {
   default = "ghcr.io/debpalash/voicestudio:stable"
 }
 
+# VOICESTUDIO_REPLICAS in the root .env (deploy/terraform/shared/env.sh). 0 keeps the
+# in-cluster overflow VoiceStudio stopped to save memory on this machine.
+variable "voicestudio_replicas" {
+  type    = number
+  default = 1
+}
+
 # The tag names the release; the digest keeps a moved tag from changing what runs.
 variable "phonon_image" {
   type    = string
@@ -34,10 +41,11 @@ variable "phonon_image" {
 }
 
 module "readaloud" {
-  source            = "../../../terraform/modules/readaloud"
-  web_image         = var.web_image
-  voicestudio_image = var.voicestudio_image
-  phonon_image      = var.phonon_image
+  source               = "../../../terraform/modules/readaloud"
+  web_image            = var.web_image
+  voicestudio_image    = var.voicestudio_image
+  voicestudio_replicas = var.voicestudio_replicas
+  phonon_image         = var.phonon_image
 
   voicestudio_remote_url           = local.env.voicestudio_remote_url
   voicestudio_name                 = local.env.voicestudio_name

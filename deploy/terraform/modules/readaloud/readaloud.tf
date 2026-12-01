@@ -196,7 +196,7 @@ resource "kubernetes_deployment_v1" "voicestudio" {
     namespace = kubernetes_namespace_v1.readaloud.metadata[0].name
   }
   spec {
-    replicas = 1
+    replicas = var.voicestudio_replicas
     strategy { type = "Recreate" }
     selector { match_labels = { app = "voicestudio" } }
     template {
