@@ -64,8 +64,10 @@ export interface CoverConfig {
   quality: string;
   /** How the art is kept: SVG from a text model; WebP, about a tenth the size of PNG, from an image model */
   format: "svg" | "webp" | "png";
-  /** New pieces of art in any 24 hours; what is queued beyond it waits */
+  /** New pieces of section art in any 24 hours; what is queued beyond it waits */
   dailyLimit: number;
+  /** New article covers in any 24 hours, counted apart so a backlog of sections never holds a new import */
+  articleDailyLimit: number;
   /** Pieces drawn at once */
   workers: number;
   /** The text model that decides what each cover shows */
@@ -95,6 +97,7 @@ export function coverConfig(env: Record<string, string | undefined>, directory: 
     quality: env.COVER_IMAGE_QUALITY || "low",
     format: artist === "opencode" ? "svg" : env.COVER_IMAGE_FORMAT === "png" ? "png" : "webp",
     dailyLimit: whole(env.COVER_DAILY_LIMIT, 200, 0, 100_000),
+    articleDailyLimit: whole(env.COVER_ARTICLE_DAILY_LIMIT, 20, 0, 100_000),
     workers: whole(env.COVER_WORKERS, 1, 1, 4),
     directionModel: env.COVER_DIRECTION_MODEL || "muse-spark-1.3-contributor",
     retryDelayMs: 2000,
@@ -154,7 +157,9 @@ const Sheet = Schema.Struct({
 });
 export type Sheet = typeof Sheet.Type;
 
-const Usage = Schema.Struct({ drawn: Schema.Array(Schema.Number) });
+/** When art was asked for in the last day: sections in `drawn` (as it always was), article covers in `articles`. */
+const Usage = Schema.Struct({ drawn: Schema.Array(Schema.Number), articles: Schema.optional(Schema.Array(Schema.Number)) });
+interface UsageLog { drawn: ReadonlyArray<number>; articles: ReadonlyArray<number> }
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const HEX = /^[a-f0-9]{64}$/;
@@ -175,8 +180,8 @@ export class CoverFiles extends Context.Service<CoverFiles, {
   /** Saves the art, then the sheet that points to it: a sheet never names a missing picture. */
   saveArt(sheet: Omit<Sheet, "image">, bytes: Uint8Array, format: CoverConfig["format"]): Effect.Effect<Sheet, CoverStorageError>;
   image(name: string): Effect.Effect<Option.Option<Buffer>>;
-  readonly usage: Effect.Effect<ReadonlyArray<number>, CoverStorageError>;
-  saveUsage(drawn: ReadonlyArray<number>): Effect.Effect<void, CoverStorageError>;
+  readonly usage: Effect.Effect<UsageLog, CoverStorageError>;
+  saveUsage(usage: UsageLog): Effect.Effect<void, CoverStorageError>;
 }>()("readaloud/covers/CoverFiles") {
   static readonly layer = Layer.effect(
     CoverFiles,
@@ -218,8 +223,8 @@ export class CoverFiles extends Context.Service<CoverFiles, {
         image: (name) => IMAGE_NAME.test(name)
           ? Effect.promise(() => readFile(join(folder.images, name)).then((bytes) => Option.some(bytes), () => Option.none<Buffer>()))
           : Effect.succeed(Option.none()),
-        usage: attempt(async () => Option.match(await json(join(directory, "usage.json"), Usage), { onNone: () => [], onSome: (usage) => usage.drawn })),
-        saveUsage: (drawn) => attempt(() => writePrivate(join(directory, "usage.json"), JSON.stringify({ drawn }))),
+        usage: attempt(async () => Option.match(await json(join(directory, "usage.json"), Usage), { onNone: (): UsageLog => ({ drawn: [], articles: [] }), onSome: (usage): UsageLog => ({ drawn: usage.drawn, articles: usage.articles ?? [] }) })),
+        saveUsage: (usage) => attempt(() => writePrivate(join(directory, "usage.json"), JSON.stringify({ drawn: usage.drawn, articles: usage.articles }))),
       });
     }),
   );
@@ -428,10 +433,12 @@ const urlOf = (entry: Entry) => entry.status === "ready" && entry.image ? `/api/
 const altOf = (entry: Entry) => entry.direction?.alt
   || (entry.kind === "article" ? `Cover illustration for “${entry.heading}”` : `Illustration for the section “${entry.heading}”`);
 
-function wire(manifest: Manifest, held: CoverHold | undefined): DocCovers {
+function wire(manifest: Manifest, held: (kind: Entry["kind"]) => CoverHold | undefined): DocCovers {
+  // A document is held for what its own queued covers wait on: its article cover may draw while its sections wait out the limit.
+  const reason = manifest.covers.filter((entry) => entry.status === "queued").map((entry) => held(entry.kind)).find((hold) => hold);
   return {
     docId: manifest.docId, style: manifest.style, headings: manifest.headings,
-    ...(held && manifest.covers.some((entry) => entry.status === "queued") ? { held } : {}),
+    ...(reason ? { held: reason } : {}),
     covers: manifest.covers.map((entry) => {
       const url = urlOf(entry);
       return {
@@ -483,12 +490,17 @@ export class Covers extends Context.Service<Covers, {
       const drawing = new Set<string>();
       /** Art the director has been asked about. It is asked once: a cover it passed over is drawn from its text. */
       const asked = new Set<string>();
-      let drawn = [...(yield* files.usage)];
-      /** The day's limit is reached and something is waiting on it. */
-      let limited = false;
+      const usage = yield* files.usage;
+      let drawn = [...usage.drawn];
+      let articles = [...usage.articles];
+      const saveUsage = Effect.suspend(() => files.saveUsage({ drawn, articles }));
+      /** Which kinds of art have reached the day's limit with something waiting on it. */
+      const limited = new Set<Entry["kind"]>();
       /** The image service is turning everything away: nothing is asked of it until `until`, then one cover tries. */
       let stalled: { reason: "credits" | "busy" | "key"; until: number } | undefined;
-      const held = (): CoverHold | undefined => stalled?.reason ?? (limited ? "limit" : undefined);
+      const heldFor = (kind: Entry["kind"]): CoverHold | undefined => stalled?.reason ?? (limited.has(kind) ? "limit" : undefined);
+      /** What the whole queue is held for: the service's turning it away, or a limit nothing can draw past. */
+      const held = (): CoverHold | undefined => heldFor("article") ?? heldFor("section");
 
       const fingerprint = (section: CoverSection, model: string) => sha256(JSON.stringify([COVER_STYLE, model, settings.size, settings.quality, section.kind, section.path, section.body]));
       const assetOf = (section: CoverSection) => fingerprint(section, settings.model);
@@ -576,17 +588,22 @@ export class Covers extends Context.Service<Covers, {
         return manifest;
       });
 
-      /** How long until the day's limit lets another piece be drawn; 0 when it does now. */
-      const allowance = Effect.fnUntraced(function*() {
+      /** How long until the day's limit lets another piece of this kind be drawn; 0 when it does now. */
+      const allowance = Effect.fnUntraced(function*(kind: Entry["kind"]) {
         const now = yield* Clock.currentTimeMillis;
         drawn = drawn.filter((at) => at > now - DAY);
-        return drawn.length < settings.dailyLimit ? 0 : Math.max(1, drawn[0] + DAY - now);
+        articles = articles.filter((at) => at > now - DAY);
+        const [used, limit] = kind === "article" ? [articles, settings.articleDailyLimit] : [drawn, settings.dailyLimit];
+        return used.length < limit ? 0 : Math.max(1, (used[0] ?? now) + DAY - now);
       });
 
       /** The next piece to draw: article covers before sections, the document asked for last before the others. */
       const next = exclusive(Effect.gen(function*() {
         let best: { manifest: Manifest; entry: Entry; index: number } | undefined;
         let others = 0;
+        // Article covers and sections each have a day's allowance: one that has run out waits, the other carries on.
+        const waits = { article: yield* allowance("article"), section: yield* allowance("section") };
+        limited.clear();
         /** Lower is drawn sooner. */
         const before = (a: NonNullable<typeof best>, b: NonNullable<typeof best>) =>
           (a.entry.kind === "article" ? 0 : 1) - (b.entry.kind === "article" ? 0 : 1)
@@ -596,17 +613,19 @@ export class Covers extends Context.Service<Covers, {
         for (const manifest of manifests.values()) {
           manifest.covers.forEach((entry, index) => {
             if (entry.status !== "queued" || drawing.has(entry.asset)) return;
+            if (waits[entry.kind] > 0) { limited.add(entry.kind); return; }
             others++;
             const candidate = { manifest, entry, index };
             if (!best || before(candidate, best) < 0) best = candidate;
           });
         }
-        if (!best) { limited = false; return { wait: Option.none<number>(), job: Option.none<Job>() }; }
+        if (!best) {
+          // Nothing can be drawn now: look again when the earliest limit that has something waiting on it eases.
+          const eases = [...limited].map((kind) => waits[kind]);
+          return { wait: eases.length ? Option.some(Math.min(...eases)) : Option.none<number>(), job: Option.none<Job>() };
+        }
         const stillStalled = stalled ? stalled.until - (yield* Clock.currentTimeMillis) : 0;
         if (stillStalled > 0) return { wait: Option.some(stillStalled), job: Option.none<Job>() };
-        const wait = yield* allowance();
-        limited = wait > 0;
-        if (wait > 0) return { wait: Option.some(wait), job: Option.none<Job>() };
         const job: Job = { docId: best.manifest.docId, key: best.entry.key, asset: best.entry.asset };
         drawing.add(job.asset);
         yield* amend((entry, manifest) => manifest.docId === job.docId && entry.key === job.key && entry.status === "queued", (entry) => ({ ...entry, status: "generating" as const }));
@@ -649,8 +668,8 @@ export class Covers extends Context.Service<Covers, {
         // Counted when asked, not when answered: a request that fails late may still have been billed.
         const counted = yield* exclusive(Effect.gen(function*() {
           const at = yield* Clock.currentTimeMillis;
-          drawn.push(at);
-          yield* files.saveUsage(drawn);
+          (section.kind === "article" ? articles : drawn).push(at);
+          yield* saveUsage;
           return at;
         }));
         const bytes = yield* images.generate(prompt).pipe(
@@ -660,9 +679,10 @@ export class Covers extends Context.Service<Covers, {
           )),
           // Turned away at the door: nothing was drawn, so it is not one of the day's.
           Effect.tapError((error) => error.hold ? exclusive(Effect.gen(function*() {
-            const at = drawn.lastIndexOf(counted);
-            if (at >= 0) drawn.splice(at, 1);
-            yield* files.saveUsage(drawn);
+            const log = section.kind === "article" ? articles : drawn;
+            const at = log.lastIndexOf(counted);
+            if (at >= 0) log.splice(at, 1);
+            yield* saveUsage;
           })) : Effect.void),
         );
         stalled = undefined;
@@ -710,13 +730,13 @@ export class Covers extends Context.Service<Covers, {
         })),
         document: (docId) => Effect.suspend(() => {
           const manifest = manifests.get(docId);
-          return manifest ? Effect.succeed(wire(manifest, held())) : Effect.fail(new DocumentMissing({ docId }));
+          return manifest ? Effect.succeed(wire(manifest, heldFor)) : Effect.fail(new DocumentMissing({ docId }));
         }),
         ensure: Effect.fn("Covers.ensure")(function*(docId: string, retry = false) {
           if (!configured) return yield* new CoversUnavailable({ message: settings.enabled ? "OpenAI image generation is not configured on this server." : "Covers are switched off on this server." });
           const doc = yield* documents.get(docId);
           if (Option.isNone(doc)) return yield* new DocumentMissing({ docId });
-          return wire(yield* exclusive(reconcile(doc.value, retry)), held());
+          return wire(yield* exclusive(reconcile(doc.value, retry)), heldFor);
         }),
         added: (doc) => configured ? exclusive(reconcile(doc, false)).pipe(Effect.asVoid) : Effect.void,
         changed: (doc) => Effect.suspend(() => configured && manifests.has(doc.id) ? exclusive(reconcile(doc, false)).pipe(Effect.asVoid) : Effect.void),
