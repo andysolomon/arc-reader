@@ -72,7 +72,7 @@ test("a contents page becomes a book read chapter by chapter", async ({ page }) 
   const prepare = page.getByRole("dialog", { name: "Prepare audio", exact: true });
   await prepare.getByRole("button", { name: /^Prepare \d+ readings?$/ }).click();
   const queue = page.getByRole("region", { name: "Audio preparation queue" });
-  await expect(queue.getByRole("list", { name: "Books being prepared" })).toContainText(/Backend Basics.*\d+% of the book · \d of 3 chapters/);
+  await expect(queue.getByRole("list", { name: "Books being prepared" })).toContainText(/Backend Basics.*(\d+% of the book made · \d of 3 chapters|All 3 chapters made)/);
   await expect(queue).toBeHidden({ timeout: 30_000 });
   await expect(book.getByRole("group", { name: "Audio made" })).toContainText("100% · 3/3");
   await expect(book.getByRole("group", { name: "Audio made" }).locator("[title]").first()).toHaveAttribute("title", /: 100% of the book · 3 of 3 chapters prepared$/);

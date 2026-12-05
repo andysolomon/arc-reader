@@ -6,7 +6,7 @@ import { FISH_ENGINE, FISH_MODEL, baseFor, cacheKeyPrefix, isPaidEngine, openaiM
 import { remainingBytes } from "../lib/audioSize";
 import { planReading } from "../lib/prepared";
 import { partNames } from "../lib/book";
-import { shelfPercent, shelfPreparation, type ShelfVoice } from "../lib/shelfPreparation";
+import { queueBookLine, shelfPercent, shelfPreparation, type ShelfVoice } from "../lib/shelfPreparation";
 import { formatBytes } from "../lib/storage";
 import { useDeviceAudio } from "../state/deviceAudio";
 import { useLibrary } from "../state/library";
@@ -506,19 +506,23 @@ function QueueBook({ book, voices, chapters }: { book: NonNullable<LibraryItem["
   if (!tallies.length) return null;
   return (
     <>
-      {tallies.map((tally) => (
+      {tallies.map((tally) => {
+        const line = queueBookLine(tally, partNames(book));
+        return (
         <li key={`${tally.voice.engine}:${tally.voice.voiceId}`} className="flex min-h-12 items-center gap-3 px-4 py-2 text-[12px]">
-          <ProgressRing value={tally.fraction} size={18} stroke={2} label={`${book.title} in ${tally.voice.name}: ${shelfLabel(tally, book)}`} />
+          {/* Once everything is made, the ring follows the saving onto this device instead. */}
+          <ProgressRing value={line.ring} size={18} stroke={2} label={`${book.title} in ${tally.voice.name}: ${line.text}`} />
           <div className="min-w-0 flex-1">
             <div className="truncate text-[13px] text-fg">{book.title}</div>
             <div className="flex min-w-0 items-center gap-1.5 text-fg2">
               <VoiceServiceName source={voiceSource(tally.voice)} className="shrink-0">{tally.voice.name}</VoiceServiceName>
               <span aria-hidden className="text-fg3">·</span>
-              <span className="truncate tabular-nums"><span className="text-fg">{shelfPercent(tally)}%</span> of the {partNames(book).whole} · {tally.complete} of {tally.chapters} {partNames(book).many}</span>
+              <span className="truncate tabular-nums">{line.text}</span>
             </div>
           </div>
         </li>
-      ))}
+        );
+      })}
     </>
   );
 }
