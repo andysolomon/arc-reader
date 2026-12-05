@@ -253,14 +253,41 @@ describe("across restarts and limits", () => {
 
   it("stops at the day's limit and leaves the rest queued", async () => {
     const upstream = vi.fn(async () => art());
-    const runtime = start([doc("a")], upstream, { dailyLimit: 2 });
+    const runtime = start([doc("a")], upstream, { dailyLimit: 2, articleDailyLimit: 1 });
     await ensure(runtime, "a");
     await vi.waitFor(async () => expect((await library(runtime)).paused).toBe(true));
+    expect(upstream).toHaveBeenCalledTimes(3);
+    expect((await covers(runtime, "a")).covers.map((c) => c.status)).toEqual(["ready", "ready", "ready", "queued"]);
+    expect((await library(runtime)).docs.a).toMatchObject({ status: "ready", pending: 1, failed: 0 });
+    // The counts outlive a restart: sections apart from article covers.
+    const usage = JSON.parse(await readFile(join(directory, "usage.json"), "utf8"));
+    expect(usage.drawn).toHaveLength(2);
+    expect(usage.articles).toHaveLength(1);
+  });
+
+  it("draws a new article's cover although the sections have used up their day", async () => {
+    const upstream = vi.fn(async () => art());
+    const runtime = start([doc("a"), doc("b", "# Another Loaf\n\nRye needs a longer rest.", "Another Loaf")], upstream, { dailyLimit: 0 });
+    await ensure(runtime, "a");
+    await vi.waitFor(async () => expect((await covers(runtime, "a")).covers[0].status).toBe("ready"));
+    // Sections wait on their own limit; the article's cover is not held behind them.
+    expect((await covers(runtime, "a")).covers.map((c) => c.status)).toEqual(["ready", "queued", "queued", "queued"]);
+    expect((await covers(runtime, "a")).held).toBe("limit");
+    await ensure(runtime, "b");
+    await vi.waitFor(async () => expect((await covers(runtime, "b")).covers[0].status).toBe("ready"));
     expect(upstream).toHaveBeenCalledTimes(2);
-    expect((await covers(runtime, "a")).covers.map((c) => c.status)).toEqual(["ready", "ready", "queued", "queued"]);
-    expect((await library(runtime)).docs.a).toMatchObject({ status: "ready", pending: 2, failed: 0 });
-    // The count outlives a restart.
-    expect(JSON.parse(await readFile(join(directory, "usage.json"), "utf8")).drawn).toHaveLength(2);
+    expect(JSON.parse(await readFile(join(directory, "usage.json"), "utf8")).drawn).toEqual([]);
+  });
+
+  it("holds an article's cover once its own allowance is used, while sections carry on", async () => {
+    const upstream = vi.fn(async () => art());
+    const runtime = start([doc("a")], upstream, { articleDailyLimit: 0 });
+    await ensure(runtime, "a");
+    await vi.waitFor(async () => expect((await covers(runtime, "a")).covers.slice(1).every((c) => c.status === "ready")).toBe(true));
+    const now = await covers(runtime, "a");
+    expect(now.covers[0].status).toBe("queued");
+    expect(now.held).toBe("limit");
+    expect(upstream).toHaveBeenCalledTimes(3);
   });
 
   it("holds the queue when the account is out of credits, fails nothing, and carries on when credits are back", async () => {
@@ -284,7 +311,8 @@ describe("across restarts and limits", () => {
     expect(done.covers.every((c) => c.status === "ready")).toBe(true);
     expect(done.held).toBeUndefined();
     expect((await library(runtime)).paused).toBe(false);
-    expect(JSON.parse(await readFile(join(directory, "usage.json"), "utf8")).drawn).toHaveLength(4);
+    const usage = JSON.parse(await readFile(join(directory, "usage.json"), "utf8"));
+    expect(usage.drawn.length + usage.articles.length).toBe(4);
   });
 
   it("holds the queue, too, when a rate limit outlasts its retries", async () => {
@@ -437,7 +465,7 @@ describe("drawn as SVG by a model on OpenCode Go", () => {
   });
 
   it("draws, itself, the covers that were queued for OpenAI", async () => {
-    const before = start([doc("a")], vi.fn(async () => art()), { dailyLimit: 0 });
+    const before = start([doc("a")], vi.fn(async () => art()), { dailyLimit: 0, articleDailyLimit: 0 });
     await ensure(before, "a");
     await before.dispose();
     runtimes = [];

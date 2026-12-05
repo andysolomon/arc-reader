@@ -113,8 +113,10 @@ A failure marks the cover `failed` with a message that never carries a provider'
 After a restart, queued covers carry on and one that was mid-request is `failed` until
 someone presses **Draw again**.
 
-When the limit (`COVER_DAILY_LIMIT` in any 24 hours) is reached the workers wait and
-`paused` is reported; nothing is dropped.
+Article covers and section covers have a day's allowance each (`COVER_ARTICLE_DAILY_LIMIT`,
+20, and `COVER_DAILY_LIMIT` for sections, in any 24 hours), so a backlog of sections never holds
+a newly imported article's cover. When one is reached its covers wait, `paused` is reported, and
+only documents with covers waiting on that limit say **Paused · daily limit**; nothing is dropped.
 
 ### Following the library
 
@@ -185,7 +187,8 @@ the root `.env` through Terraform into `readaloud-config`.
 | Name | Default | |
 | --- | --- | --- |
 | `COVERS` | on | `off` makes none and answers 503 |
-| `COVER_DAILY_LIMIT` | `200` | New art in any 24 hours |
+| `COVER_DAILY_LIMIT` | `200` | New section art in any 24 hours |
+| `COVER_ARTICLE_DAILY_LIMIT` | `20` | New article covers in any 24 hours, counted apart from sections |
 | `COVER_ARTIST` | `opencode` | `opencode`: a chat model on `LLM_URL` draws SVG with the summaries key. `openai`: OpenAI's image model with `OPENAI_API_KEY` |
 | `COVER_SVG_MODEL` | `gpt-6-luna` | The `opencode` artist's model |
 | `COVER_IMAGE_MODEL` | `gpt-image-2` | The `openai` artist's model; it and the three below apply to it alone |
