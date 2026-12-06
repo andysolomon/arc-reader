@@ -620,6 +620,21 @@ describe("server-owned audio preparation", () => {
     expect(phononCalls).toHaveLength(2);
   });
 
+  it("returns a missing Phonon clip to the live path while another reading occupies the preparation slot", async () => {
+    await addPhonon();
+    phononGate = deferred();
+    const service = new PreparationService(env, directory);
+    const blocker = await service.submit({ requests: [spoken("blocker")], start: 0 });
+    await expect.poll(() => phononCalls.length).toBe(1);
+    const job = await service.submit({ requests: [spoken("wanted")], start: 0 });
+    await expect(service.audio(job.id, 0)).rejects.toMatchObject({ status: 410 });
+    await service.cancel(job.id);
+    await expect(service.audio(job.id, 0)).rejects.toMatchObject({ status: 410 });
+    expect(phononCalls.map(call => call.body.input)).toEqual(["blocker"]);
+    phononGate.resolve();
+    await expect.poll(async () => (await service.get(blocker.id)).state).toBe("done");
+  });
+
   it("pauses Phonon preparation while someone is listening to a Phonon voice", async () => {
     await addPhonon();
     const activity = new SpeechActivity(150);

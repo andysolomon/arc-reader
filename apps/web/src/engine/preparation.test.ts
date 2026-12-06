@@ -301,4 +301,21 @@ describe("background preparation client", () => {
     expect(await refreshPreparationCatalog()).toEqual(jobs);
     expect(fetchMock.mock.calls[1][1].headers).toEqual({ "if-none-match": '"v1"' });
   });
+
+  it("streams missing Phonon passages immediately and reuses ready ones even after cancellation", async () => {
+    const keys = ["repeat", "repeat", "missing"];
+    const job = { keys, available: [1], engine: "phonon", voice: "phonon:Easton", createdAt: 1, done: 0, total: keys.length };
+    fetchMock.mockResolvedValueOnce(response({ jobs: [
+      { ...job, id: "cancelled", state: "cancelled" },
+      { ...job, available: [], id: "queued", state: "running", queued: true },
+    ] }));
+    localStorage.setItem("readaloud:preparations", JSON.stringify([{ id: "cancelled", keys, active: false }]));
+    await refreshPreparationCatalog();
+    fetchMock.mockClear();
+    expect(await preparedAudio("missing")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(new Response("ready"));
+    expect(await (await preparedAudio("repeat"))?.text()).toBe("ready");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/preparations/cancelled/audio/1");
+  });
 });
