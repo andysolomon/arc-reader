@@ -3,6 +3,8 @@
 FROM node:24-slim
 
 ENV CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+# Codex uses the system trust store. Give the slim image the same public roots Node uses.
+RUN mkdir -p /etc/ssl/certs && node -p 'require("node:tls").rootCertificates.join("\n")' > /etc/ssl/certs/ca-certificates.crt
 RUN corepack enable && npm install --global @openai/codex@0.174.0 && codex --version
 # Keep the subscription login on the existing private library volume across pod restarts.
 ENV CODEX_HOME=/app/library/.codex
