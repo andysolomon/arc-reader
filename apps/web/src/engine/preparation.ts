@@ -1,5 +1,5 @@
 import { request, type RequestOptions } from "@readaloud/practice/request";
-import type { PreparedBatchManifest, PreparedClip } from "../lib/preparedBatch";
+import { EXPIRED_PREPARATION, type PreparedBatchManifest, type PreparedClip } from "../lib/preparedBatch";
 import { hash } from "../lib/hash";
 import { audioCache } from "../lib/db";
 
@@ -124,6 +124,7 @@ const sessions = new Map<string, PreparationSession>();
 class PreparationHttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
+export class ExpiredPreparation extends Error {}
 export const isTransientPreparationError = (error: unknown) => error instanceof TypeError || ["AbortError", "TimeoutError"].includes((error as Error)?.name)
   || (error instanceof PreparationHttpError && (error.status === 408 || error.status === 429 || error.status >= 500));
 const STORAGE = "readaloud:preparations";
@@ -140,6 +141,12 @@ function save(entries: SavedPreparation[]) {
   memory = entries.filter((entry, index) => entry.active || index >= entries.length - 20);
   try { localStorage.setItem(STORAGE, JSON.stringify(memory)); } catch { /* private mode */ }
 }
+function forgetExpiredJob(id: string) {
+  save(saved().filter(job => job.id !== id));
+  shared = shared.filter(job => job.id !== id);
+  if (catalogue) catalogue = { ...catalogue, jobs: catalogue.jobs.filter(job => job.id !== id) };
+}
+
 const signature = (requests: PreparationRequest[]) => hash(JSON.stringify(requests.map(({ cached: _, ...request }) => request)));
 
 export function hasActivePreparation(requests: PreparationRequest[]): boolean {
@@ -161,11 +168,14 @@ async function json<T>(path: string, init: RequestOptions): Promise<T> {
   return answer<T>(await request(`${BASE}${path}`, init));
 }
 
+async function preparationError(response: Response) {
+  const detail = await response.json().catch(() => null) as { code?: string; error?: string } | null;
+  if (response.status === 404 && detail?.code === EXPIRED_PREPARATION) return new ExpiredPreparation(detail.error);
+  return new PreparationHttpError(response.status, detail?.error || `Audio preparation failed (HTTP ${response.status}).`);
+}
+
 async function answer<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    const detail = await response.json().catch(() => null) as { error?: string } | null;
-    throw new PreparationHttpError(response.status, detail?.error || `Audio preparation failed (HTTP ${response.status}).`);
-  }
+  if (!response.ok) throw await preparationError(response);
   return response.json() as Promise<T>;
 }
 
@@ -280,6 +290,10 @@ export async function prepareAudio(requests: PreparationRequest[], start: number
         signal?.throwIfAborted();
         // A suspended phone can lose its connection. The job remains on the
         // server; retry observing it when the browser has connectivity again.
+        if (error instanceof ExpiredPreparation) {
+          forgetExpiredJob(id);
+          throw error;
+        }
         if (!isTransientPreparationError(error)) {
           save(saved().map((job) => job.id === id ? { ...job, active: false } : job));
           throw error;
@@ -341,7 +355,15 @@ export async function preparedAudioBatch(id: string, indices: number[], signal: 
     const response = await request(`${BASE}/${id}/audio`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(indices), signal, timeoutMs: 120_000,
     });
-    if ([400, 404, 405, 409, 410].includes(response.status)) return null;
+    if (response.status === 404) {
+      const error = await preparationError(response);
+      if (error instanceof ExpiredPreparation) {
+        forgetExpiredJob(id);
+        throw error;
+      }
+      return null;
+    }
+    if ([400, 405, 409, 410].includes(response.status)) return null;
     if (!response.ok) throw new PreparationHttpError(response.status, `Could not download prepared audio (HTTP ${response.status}).`);
     if (!response.headers.get("content-type")?.startsWith("multipart/form-data")) return null;
     form = await response.formData();

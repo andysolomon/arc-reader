@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { announcePreparation, hasActivePreparation, isTransientPreparationError, prepareAudio, preparedAudio, refreshPreparationCatalog, serverPreparedKeys, type PreparationRequest } from "./preparation";
+import { announcePreparation, hasActivePreparation, isTransientPreparationError, prepareAudio, preparedAudio, preparedAudioBatch, ExpiredPreparation, refreshPreparationCatalog, serverPreparedKeys, type PreparationRequest } from "./preparation";
 
 const requests: PreparationRequest[] = ["first", "second"].map((text) => ({ key: text, text, engine: "kittentts", voice: "v", protocol: "openai" }));
 const response = (data: unknown) => new Response(JSON.stringify(data), { headers: { "content-type": "application/json" } });
@@ -15,6 +15,21 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("background preparation client", () => {
+  it("forgets an expired job before resubmission but keeps the single-clip fallback on older servers", async () => {
+    const finished = { ...status("done", 2), keys: ["old-a", "old-b"], available: [0, 1], engine: "kittentts", voice: "v", createdAt: 1 };
+    localStorage.setItem("readaloud:preparations", JSON.stringify([{ id: finished.id, signature: "old", keys: finished.keys, active: true }]));
+    fetchMock.mockResolvedValueOnce(response({ jobs: [finished] }));
+    await refreshPreparationCatalog();
+    const batch = () => preparedAudioBatch(finished.id, [1], new AbortController().signal);
+    fetchMock.mockResolvedValueOnce(Response.json({ error: "Not found." }, { status: 404 }));
+    expect(await batch()).toBeNull();
+    expect(serverPreparedKeys()).toEqual(finished.keys);
+    fetchMock.mockResolvedValueOnce(Response.json({ error: "Expired", code: "preparation_expired" }, { status: 404 }));
+    await expect(batch()).rejects.toBeInstanceOf(ExpiredPreparation);
+    expect(serverPreparedKeys()).toEqual([]);
+    expect(JSON.parse(localStorage.getItem("readaloud:preparations")!)).toEqual([]);
+  });
+
   it("holds playback for an announced reading and takes its audio from the server job", async () => {
     const announced: PreparationRequest[] = ["joined one", "joined two"].map((text) => ({ ...requests[0], key: text, text }));
     const submitted = announcePreparation(announced.map((item) => item.key));
