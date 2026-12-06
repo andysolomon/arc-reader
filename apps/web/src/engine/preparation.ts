@@ -1,4 +1,5 @@
 import { request, type RequestOptions } from "@readaloud/practice/request";
+import type { PreparedBatchManifest, PreparedClip } from "../lib/preparedBatch";
 import { hash } from "../lib/hash";
 import { audioCache } from "../lib/db";
 
@@ -331,4 +332,32 @@ export async function preparedAudio(key: string, signal?: AbortSignal): Promise<
     throw new PreparationHttpError(response.status, data?.error || "Could not fetch prepared audio.");
   }
   return new Response(await response.blob(), { status: response.status, headers: response.headers });
+}
+
+/** One round trip for a group of clips. Older servers only have the per-passage route. */
+export async function preparedAudioBatch(id: string, indices: number[], signal: AbortSignal) {
+  let form: FormData;
+  try {
+    const response = await request(`${BASE}/${id}/audio`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(indices), signal, timeoutMs: 120_000,
+    });
+    if ([400, 404, 405, 409, 410].includes(response.status)) return null;
+    if (!response.ok) throw new PreparationHttpError(response.status, `Could not download prepared audio (HTTP ${response.status}).`);
+    if (!response.headers.get("content-type")?.startsWith("multipart/form-data")) return null;
+    form = await response.formData();
+  } catch (error) {
+    signal.throwIfAborted();
+    // A slow link may fit a single passage inside its deadline but never a 4 MB batch.
+    if ((error as Error).name === "TimeoutError") return null;
+    throw error;
+  }
+  const manifest: PreparedBatchManifest = JSON.parse(String(form.get("manifest")));
+  if (!Number.isInteger(manifest.count) || manifest.count < 1 || manifest.count > indices.length) throw new Error("Incomplete audio batch.");
+  const clips = new Map<string, PreparedClip>();
+  for (const { index, key, duration, words, voiced } of manifest.clips) {
+    const blob = form.get(String(index));
+    if (!(blob instanceof Blob) || !blob.size) throw new Error("Missing audio in downloaded batch.");
+    clips.set(key, { blob, duration, words, voiced });
+  }
+  return { count: manifest.count, clips };
 }
