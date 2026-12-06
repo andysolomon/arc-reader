@@ -9,6 +9,8 @@
 **/.env.*
 **/*.local
 **/.readaloud-preparations
+**/.readaloud-library
+**/.codex
 .git
 # Only the HTML docs, which the app serves at /docs/ (apps/web/vite.docs.ts).
 docs/**
