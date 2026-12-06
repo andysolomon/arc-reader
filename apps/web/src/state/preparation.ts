@@ -5,7 +5,7 @@ import { persist } from "zustand/middleware";
 import type { Voice } from "../data/voices";
 import { JAMAICAN_PATOIS_VOICE_ID } from "../data/voices";
 import { unavailableMessage } from "../engine/engine";
-import { isTransientPreparationError, prioritizePreparation, refreshPreparationCatalog, sharedAudioRemaining } from "../engine/preparation";
+import { ExpiredPreparation, isTransientPreparationError, prioritizePreparation, refreshPreparationCatalog, sharedAudioRemaining } from "../engine/preparation";
 import { baseFor, cacheKey, hasOwnServer, hasPreparationServer, prepareInBackground, preparesOnServer, savePreparedBatch, synthesize } from "../engine/providers";
 import { ApiBusy, ApiUnreachable, LOCAL_ENGINE } from "../engine/types";
 import { PREPARED_BATCH_SIZE } from "../lib/preparedBatch";
@@ -179,9 +179,19 @@ export const usePreparation = create<PreparationState>()(persist((set, get) => (
   partialize: ({ jobs, hiddenShared }) => ({ jobs: jobs.filter((job) => !job.remote), hiddenShared }),
   merge: (persisted, current) => {
     const { jobs = [], hiddenShared = [] } = (persisted ?? {}) as { jobs?: PreparationJob[]; hiddenShared?: string[] };
-    // A reading the server had already made goes back to saving, not to the server's queue.
-    return { ...current, hiddenShared, jobs: jobs.filter((job) => !clearsItself(job)).map((job) => job.status === "saving" ? { ...job, message: WAITING_TO_SAVE, step: undefined }
-      : job.status === "preparing" ? { ...job, status: "queued", message: undefined, step: undefined, worker: undefined, waitingFor: undefined, ahead: undefined, busy: undefined } : job) };
+    const restored = jobs.filter(job => !clearsItself(job)).map((job): PreparationJob => {
+      // A finished job can resume downloading by ID. Older queue entries without an
+      // ID go through normal preparation so the server can find or rebuild the audio.
+      if (job.status === "saving" && (job.serverId || !preparesOnServer(job.voice.engine))) {
+        return { ...job, message: WAITING_TO_SAVE, step: undefined };
+      }
+      if (job.status === "preparing" || job.status === "saving") {
+        return { ...job, status: "queued", done: job.status === "saving" ? 0 : job.done,
+          message: undefined, step: undefined, worker: undefined, waitingFor: undefined, ahead: undefined, busy: undefined };
+      }
+      return job;
+    });
+    return { ...current, hiddenShared, jobs: restored };
   },
   // Local storage hydrates synchronously, before usePreparation is initialized.
   // Re-enter the worker afterwards; server jobs reconnect and saved audio is reused.
@@ -382,6 +392,12 @@ async function run(job: PreparationJob, signal: AbortSignal) {
     signal.throwIfAborted();
     update(job.id, { status: "ready" });
   } catch (error) {
+    if (!signal.aborted && error instanceof ExpiredPreparation) {
+      // Leave the save slot. drain() schedules a replacement within the normal server
+      // queue limit, and prepareInBackground marks passages already on this device.
+      update(job.id, { status: "queued", serverId: undefined, done: 0, message: "Preparing missing audio again…", worker: undefined, waitingFor: undefined, ahead: undefined, busy: undefined });
+      return;
+    }
     if (!signal.aborted && (isTransientPreparationError(error) || error instanceof ApiUnreachable || error instanceof ApiBusy)) {
       // The server has made a reading that is saving, so only its download is retried. It stays saving,
       // also when a reload cut the download off, so drain() resumes the save and never sends it again.
