@@ -193,6 +193,22 @@ describe("Library preparation queue", () => {
     expect(vi.mocked(synthesize).mock.calls.map(([r]) => r.text)).toEqual(["Second a."]);
   });
 
+  it("reconnects an older saving entry without a server ID before downloading its missing passages", async () => {
+    const kept = keyOf("First a.");
+    await audioCache.put({ key: kept, blob: new Blob(["already here"]), duration: 1, mime: "audio/mpeg", createdAt: 0 });
+    const job: PreparationJob = { id: "legacy", docId: "a", title: "a", voice: bella, openaiModel: "tts-1", wordTimings: false, status: "saving", done: 2, total: 2 };
+    vi.mocked(prepareInBackground).mockImplementationOnce(async (_requests, _start, report) => {
+      report?.(2, 2, { id: "replacement", state: "done", done: 2, total: 2 });
+    });
+    localStorage.setItem("readaloud:preparation-queue", JSON.stringify({ state: { jobs: [job] }, version: 0 }));
+    await usePreparation.persist.rehydrate();
+    await settled();
+    expect(prepareInBackground).toHaveBeenCalledTimes(1);
+    expect(savePreparedBatch).toHaveBeenCalledWith("replacement", [expect.objectContaining({ index: 1 })], expect.anything());
+    expect(usePreparation.getState().jobs[0]).toMatchObject({ status: "ready", serverId: "replacement" });
+    expect((await audioCache.get(kept))?.createdAt).toBe(0);
+  });
+
   it("cancels a reading waiting to retry its save and advances the queue", async () => {
     vi.mocked(synthesize).mockRejectedValueOnce(new TypeError("Server restarted"));
     usePreparation.getState().enqueue([record("a"), record("b")], [bella]);

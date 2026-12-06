@@ -1,5 +1,6 @@
 import { test, expect } from "./fixtures";
-import { TEXT, composeText, prepareFromPlayer } from "./helpers";
+import { hash } from "../../src/lib/hash";
+import { TEXT, composeText, prepareFromPlayer, seedLibrary } from "./helpers";
 
 test.describe("Phonon voices (stub server)", () => {
   test("lists the server's Phonon voices under their own service", async ({ page }) => {
@@ -23,6 +24,45 @@ test.describe("Phonon voices (stub server)", () => {
       const rows = JSON.parse(localStorage.getItem("readaloud:usage") ?? "{}").rows ?? [];
       return rows.filter((row: { provider: string }) => row.provider === "phonon").length;
     }), { timeout: 10_000 }).toBeGreaterThan(0);
+  });
+
+  test("an expired device save rebuilds only missing passages on Phonon and resumes batch downloading", async ({ page }) => {
+    await seedLibrary(page, ["phonon:Hugh"]);
+    const firstKey = `phonon:gradium/phonon-31m-en|phonon:Hugh|${hash("First paragraph.")}`;
+    const expiredId = "00000000-0000-4000-8000-000000000001";
+    await page.evaluate(async (firstKey) => {
+      await new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("readaloud");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const tx = db.transaction("audio", "readwrite");
+          tx.objectStore("audio").put({ key: firstKey, blob: new Blob(["already saved"]), mime: "audio/mpeg", duration: 1, createdAt: Date.now() });
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onerror = () => reject(tx.error);
+        };
+      });
+    }, firstKey);
+    await page.addInitScript((expiredId) => {
+      localStorage.setItem("readaloud:preparation-queue", JSON.stringify({ state: { jobs: [{
+        id: "restored", serverId: expiredId, docId: "First", title: "First document", done: 2, total: 2,
+        status: "saving", openaiModel: "tts-1", wordTimings: false,
+        voice: { id: "phonon:Hugh", name: "Hugh", engine: "phonon", kind: "preset", tags: [], hue: 1, lang: "EN" },
+      }] }, version: 0 }));
+    }, expiredId);
+    let directSpeech = 0;
+    page.on("request", req => { if (req.url().endsWith("/api/phonon/v1/audio/speech")) directSpeech++; });
+    const replacement = page.waitForResponse(r => r.url().endsWith("/api/preparations") && r.request().method() === "POST");
+    const download = page.waitForResponse(r => /\/api\/preparations\/[^/]+\/audio$/.test(r.url()) && r.status() === 200);
+    await page.reload();
+    const submission = await replacement;
+    expect(submission.status()).toBe(202);
+    expect(submission.request().postDataJSON().requests.map((r: { cached: boolean }) => r.cached)).toEqual([true, false]);
+    const { id } = await submission.json();
+    expect((await download).url()).toContain(`/${id}/audio`);
+    expect((await download).request().postDataJSON()).toEqual([1]);
+    await expect(page.getByRole("img", { name: "Hugh: 100% prepared", exact: true })).toBeVisible();
+    expect(directSpeech).toBe(0);
   });
 
   test("preparing a Phonon reading prepares all of it on the server's Phonon machine", async ({ page, context }) => {

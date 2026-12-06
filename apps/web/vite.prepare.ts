@@ -10,7 +10,7 @@ import { SpeechActivity } from "./vite.speech-activity";
 import { HostPressure } from "./vite.host-pressure";
 import { mp3VoicedShare, opusVoicedShare } from "./vite.voicing";
 import { isOggOpus, oggToWebm } from "./src/lib/webmOpus";
-import { PREPARED_BATCH_SIZE, type PreparedBatchManifest } from "./src/lib/preparedBatch";
+import { EXPIRED_PREPARATION, PREPARED_BATCH_SIZE, type PreparedBatchManifest } from "./src/lib/preparedBatch";
 import { sendJson } from "./vite.json";
 import { GARBLED_BELOW, GARBLED_RETRIES } from "./src/engine/voicing";
 
@@ -27,7 +27,7 @@ interface Job extends PreparationStatus {
 }
 interface Audio { body: Buffer; type: string; duration?: string; words?: string; voiced?: number }
 class HttpError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  constructor(public status: number, message: string, public code?: string) { super(message); }
 }
 class RetryableError extends Error {}
 type SpeechFormat = "opus" | "mp3";
@@ -298,7 +298,7 @@ export class PreparationService {
   private async job(id: string) {
     await this.ready;
     const job = this.jobs.get(id);
-    if (!job) throw new HttpError(404, "Audio preparation expired. Please prepare it again.");
+    if (!job) throw new HttpError(404, "Audio preparation expired. Please prepare it again.", EXPIRED_PREPARATION);
     return job;
   }
   async cancel(id: string) {
@@ -647,7 +647,7 @@ export function audioPreparation(env: Record<string, string>, activity?: SpeechA
         if (req.method === "DELETE" && !match[2]) return send(res, 200, await service.cancel(match[1]));
         throw new HttpError(405, "Method not allowed.");
       } catch (error) {
-        if (!res.headersSent) send(res, error instanceof HttpError ? error.status : 500, { error: (error as Error).message });
+        if (!res.headersSent) send(res, error instanceof HttpError ? error.status : 500, { error: (error as Error).message, code: error instanceof HttpError ? error.code : undefined });
       }
     })();
   };
