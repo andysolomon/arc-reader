@@ -593,7 +593,7 @@ const DIAGRAMS = {
       { id: "G_vs", t: "gw", g: "x", n: "VoiceStudio or Phonon voice?", lp: "l", x: 710, y: 300, lane: "L_net",
         d: "A VoiceStudio voice reached through the built-in /api/vs proxy, or a Phonon voice through /api/phonon — not in the bundled iOS app, which has no proxy (the iOS app loaded from the deployed server has it). Only those can have server-prepared clips; OpenAI and Fish go straight to a request.", code: [SRC + "engine/providers.ts#export const preparesOnServer"] },
       { id: "T_prepared", t: "task", k: "receive", n: "Ask for a server-prepared clip", x: 835, y: 300, lane: "L_net",
-        d: "preparedAudio first checks the shared catalogue of server jobs (clips available on the server, then running jobs), then the jobs this browser saved (localStorage). If one lists this cache key: GET /api/preparations/:id/audio/:i. 404/410 (expired, or the device already had it) falls through to normal generation, and a prepared clip that turns out to be breathy noise is replaced by a fresh request.",
+        d: "Playback fetches a ready passage from the server by its job and clip index. If a Phonon reading is queued and the clip is missing, playback requests live speech immediately. A job saved on this device can supply clips before the server catalogue catches up. HTTP 404, HTTP 410 or a clip that sounds like breathy noise triggers fresh generation.",
         code: [SRC + "engine/preparation.ts#export async function preparedAudio(", SRC + "engine/providers.ts#const prepared"] },
       { id: "G_have", t: "gw", g: "x", n: "Prepared?", lp: "b", x: 960, y: 300, lane: "L_net", d: "Did the app server have this clip?" },
       { id: "T_request", t: "task", k: "send", n: "Request speech at 1×", x: 1080, y: 300, lane: "L_net",
