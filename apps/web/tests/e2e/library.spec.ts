@@ -80,7 +80,7 @@ test("prepares multiple documents in multiple voices, reuses saved audio, and sh
     await route.continue();
   });
   let requests = 0;
-  page.on("request", (request) => { if (/\/api\/preparations\/[^/]+\/audio\//.test(request.url())) requests++; });
+  page.on("request", (request) => { if (/\/api\/preparations\/[^/]+\/audio(?:\/\d+)?$/.test(request.url())) requests++; });
   await selectAll(page);
   await page.getByRole("button", { name: "Prepare selected" }).click();
   const dialog = page.getByRole("dialog", { name: "Prepare audio", exact: true });
@@ -106,7 +106,7 @@ test("prepares multiple documents in multiple voices, reuses saved audio, and sh
   await expect(page.getByRole("region", { name: "Audio preparation queue" })).toBeHidden({ timeout: 20_000 });
   await expect(page.getByRole("img", { name: "Bella: 100% prepared", exact: true })).toHaveCount(2);
   await expect(page.getByRole("img", { name: "Jasper: 100% prepared", exact: true })).toHaveCount(2);
-  expect(requests).toBe(8);
+  expect(requests).toBe(4);
   await expect(page.getByRole("region", { name: "Player", exact: true })).toBeHidden();
 
   // Selecting ends with the page; while it is on, a press picks a document instead of opening it.
@@ -133,7 +133,7 @@ test("prepares multiple documents in multiple voices, reuses saved audio, and sh
   await dialog.getByRole("button", { name: "Prepare 4 readings" }).click();
   await expect(page.getByRole("region", { name: "Audio preparation queue" }).getByRole("listitem")).toHaveCount(4);
   await expect(page.getByRole("region", { name: "Audio preparation queue" })).toBeHidden({ timeout: 15_000 });
-  expect(requests).toBe(8);
+  expect(requests).toBe(4);
 
   await page.reload();
   await expect(page.getByRole("img", { name: "Jasper: 100% prepared", exact: true })).toHaveCount(2);
@@ -159,7 +159,7 @@ test("shows live server progress before audio is downloaded, then distinguishes 
   let downloads = 0;
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/api/preparations/*/audio/*", async (route) => {
+  await page.route("**/api/preparations/*/audio", async (route) => {
     downloads++;
     await gate;
     await route.continue();
@@ -220,7 +220,7 @@ test("a reload while a clip downloads goes back to saving without sending the re
   let downloads = 0;
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/api/preparations/*/audio/*", async (route) => {
+  await page.route("**/api/preparations/*/audio", async (route) => {
     downloads++;
     await gate;
     await route.continue();

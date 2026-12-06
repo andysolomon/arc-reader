@@ -6,8 +6,9 @@ import type { Voice } from "../data/voices";
 import { JAMAICAN_PATOIS_VOICE_ID } from "../data/voices";
 import { unavailableMessage } from "../engine/engine";
 import { isTransientPreparationError, prioritizePreparation, refreshPreparationCatalog, sharedAudioRemaining } from "../engine/preparation";
-import { baseFor, cacheKey, hasOwnServer, hasPreparationServer, prepareInBackground, preparesOnServer, synthesize } from "../engine/providers";
+import { baseFor, cacheKey, hasOwnServer, hasPreparationServer, prepareInBackground, preparesOnServer, savePreparedBatch, synthesize } from "../engine/providers";
 import { ApiBusy, ApiUnreachable, LOCAL_ENGINE } from "../engine/types";
+import { PREPARED_BATCH_SIZE } from "../lib/preparedBatch";
 import { audioCache, docs } from "../lib/db";
 import { keepStorage } from "../lib/storage";
 import { prepareCodeSummaries } from "../lib/codeSummaries";
@@ -55,7 +56,7 @@ export const useWorking = (docIds: readonly string[]) =>
 // server has made it, so the server keeps working while this device saves what it made.
 export const PREPARATION_CONCURRENCY = 3;
 export const PREPARATION_QUEUE_LIMIT = 20;
-/** Server readings saved onto this device at once; each downloads its passages one by one. */
+/** Server readings saved onto this device at once; each downloads one bounded batch at a time. */
 export const SAVE_CONCURRENCY = 2;
 const active = new Map<string, { controller: AbortController; provider: string; saving?: boolean }>();
 let savingNow = 0;
@@ -245,6 +246,7 @@ function drain() {
 
 /** Wait for one of the SAVE_CONCURRENCY places to save a reading onto this device. */
 async function saveTurn(signal: AbortSignal): Promise<() => void> {
+  signal.throwIfAborted();
   while (savingNow >= SAVE_CONCURRENCY) {
     await new Promise<void>((resolve) => {
       const wake = () => { waitingToSave.delete(wake); signal.removeEventListener("abort", wake); resolve(); };
@@ -295,11 +297,12 @@ async function run(job: PreparationJob, signal: AbortSignal) {
     if (!passages.length) throw new Error("There is no text to prepare.");
     // Passages already saved on this device are not asked for or read again.
     const keyOf = (passage: { text: string }) => cacheKey({ text: passage.text, voice: job.voice.id, engine: job.voice.engine, openaiModel: job.openaiModel });
-    const saved = await Promise.all(passages.map((passage) => audioCache.has(keyOf(passage)).catch(() => false)));
+    const keys = passages.map(keyOf);
+    const checkSaved = () => audioCache.hasMany(keys).catch(() => keys.map(() => false));
+    const saved = await checkSaved();
     signal.throwIfAborted();
-    const missing = passages.filter((_, i) => !saved[i]);
-    const kept = passages.length - missing.length;
-    if (!missing.length) {
+    const kept = saved.filter(Boolean).length;
+    if (kept === passages.length) {
       update(job.id, { status: "ready", done: passages.length, total: passages.length, message: undefined, worker: undefined, waitingFor: undefined });
       return;
     }
@@ -333,24 +336,45 @@ async function run(job: PreparationJob, signal: AbortSignal) {
     }
     const release = onServer ? await saveTurn(signal) : undefined;
     try {
-      let stored = kept;
+      // Another reading or the player may have saved shared passages while this one waited.
+      const current = onServer ? await checkSaved() : saved;
+      signal.throwIfAborted();
+      const missing = passages.filter((_, i) => !current[i]);
+      let stored = passages.length - missing.length;
       if (onServer) update(job.id, { message: undefined, step: { done: stored, total: passages.length } });
-      for (const passage of missing) {
-        signal.throwIfAborted();
-        const req = {
-          text: passage.text, voice: job.voice.id, engine: job.voice.engine, openaiModel: job.openaiModel, docId: job.docId,
-          profile: job.voice.kind === "profile", wordTimings: job.wordTimings,
-          words: passage.parts.flat(), parts: passage.parts,
-          sentences: sentences.slice(passage.start, passage.end).map((s) => s.text),
-          fallbackLocal: false, signal,
-        };
-        const chunk = await synthesize(req);
-        signal.throwIfAborted();
-        if (!chunk.audio) throw new Error("This voice did not return audio to prepare.");
-        // Older sentence clips can be joined in memory; those are already safely cached.
-        if (chunk.source !== "cache" && !(await audioCache.get(cacheKey(req)))) throw new Error("Could not save prepared audio. Free some storage and retry.");
-        stored++;
+      const progress = (count: number) => {
+        stored += count;
         update(job.id, { done: Math.max(usePreparation.getState().jobs.find((j) => j.id === job.id)?.done || 0, stored), ...(onServer ? { step: { done: stored, total: passages.length } } : {}) });
+      };
+      let batchId = onServer ? usePreparation.getState().jobs.find(j => j.id === job.id)?.serverId : undefined;
+      for (let offset = 0; offset < missing.length;) {
+        signal.throwIfAborted();
+        const group = missing.slice(offset, offset + (batchId ? PREPARED_BATCH_SIZE : 1)).map(passage => ({
+          index: passage.index,
+          request: {
+            text: passage.text, voice: job.voice.id, engine: job.voice.engine, openaiModel: job.openaiModel, docId: job.docId,
+            profile: job.voice.kind === "profile", wordTimings: job.wordTimings,
+            words: passage.parts.flat(), parts: passage.parts,
+            sentences: sentences.slice(passage.start, passage.end).map((s) => s.text),
+            fallbackLocal: false, requireSaved: true, signal,
+          },
+        }));
+        const batch = batchId ? await savePreparedBatch(batchId, group, signal) : null;
+        signal.throwIfAborted();
+        if (!batch) batchId = undefined;
+        const consumed = group.slice(0, batch?.count ?? group.length);
+        const remaining = consumed.filter(({ request }) => !batch?.saved.has(cacheKey(request)));
+        if (consumed.length > remaining.length) progress(consumed.length - remaining.length);
+        for (const { request } of remaining) {
+          signal.throwIfAborted();
+          const chunk = await synthesize(request);
+          signal.throwIfAborted();
+          if (!chunk.audio) throw new Error("This voice did not return audio to prepare.");
+          // Older sentence clips can be joined in memory; those are already safely cached.
+          if (chunk.source !== "cache" && !(await audioCache.has(cacheKey(request)))) throw new Error("Could not save prepared audio. Free some storage and retry.");
+          progress(1);
+        }
+        offset += consumed.length;
       }
     } finally {
       release?.();

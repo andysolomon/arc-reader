@@ -277,6 +277,27 @@ describe("server-owned audio preparation", () => {
     expect(vi.mocked(opusVoicedShare)).toHaveBeenCalledWith(audio.body, "ffmpeg");
   });
 
+  it("batches completed clips with their keys and timing metadata, stopping at the byte limit", async () => {
+    const service = new PreparationService(env, directory);
+    const job = await service.submit({ requests: ["first", "device only", "large", "last"].map(text => ({ ...item(text), cached: true })), start: 0 });
+    await expect.poll(async () => (await service.get(job.id)).state).toBe("done");
+    const clip = { body: Buffer.from("clip"), type: "audio/mpeg", duration: "1", words: "[[0,1]]" };
+    await service.publish(job.id, 0, clip);
+    await service.publish(job.id, 2, { ...clip, body: Buffer.alloc(4 * 1024 * 1024) });
+    await service.publish(job.id, 3, clip);
+    const first = await (await service.audioBatch(job.id, [0, 1, 2, 3])).formData();
+    expect(JSON.parse(String(first.get("manifest")))).toEqual({
+      count: 2, clips: [{ index: 0, key: "first", duration: "1", words: "[[0,1]]" }],
+    });
+    expect(await (first.get("0") as Blob).text()).toBe("clip");
+    const next = await (await service.audioBatch(job.id, [2, 3])).formData();
+    expect(JSON.parse(String(next.get("manifest"))).count).toBe(1);
+    expect((next.get("2") as Blob).size).toBe(4 * 1024 * 1024);
+    expect(calls).toHaveLength(0);
+    await expect(service.audioBatch(job.id, [-1])).rejects.toMatchObject({ status: 400 });
+    await expect(service.audioBatch(job.id, Array(33).fill(0))).rejects.toMatchObject({ status: 400 });
+  });
+
   it("asks for MP3 when the speech server's Opus can't be read", async () => {
     opusReply = { type: "audio/ogg", body: Buffer.from("not an ogg file") };
     const service = new PreparationService(env, directory);

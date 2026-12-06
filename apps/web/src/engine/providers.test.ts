@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installBrowser, mixed, noise, replies, RATE, serve, speech, undecodable, voice, type Sent } from "./fakeSpeech";
 import { ApiRejected, ApiUnreachable } from "./types";
-import { alignWords, apiSynthesize, BUSY_RETRY_CAP_MS, cacheKey, localChunk, openaiSpeechSynthesize, prepareInBackground, startsFromWords, synthesize, type SynthOptions } from "./providers";
+import { alignWords, apiSynthesize, BUSY_RETRY_CAP_MS, cacheKey, localChunk, openaiSpeechSynthesize, prepareInBackground, savePreparedBatch, startsFromWords, synthesize, type SynthOptions } from "./providers";
 import { GARBLED_BELOW, voicedShare } from "./voicing";
 import { encodeWav } from "./audio";
 import { setVoiceRevision, setVoiceRevisions, voiceIdOfKeyPart } from "./voiceRevisions";
@@ -296,6 +296,26 @@ describe("what the usage page bills", () => {
     await synthesize({ ...req, openaiModel: "tts-1" });
     expect(usage()).toEqual([expect.objectContaining({ provider: "openai", model: "tts-1", requests: 1, pricing: "$15 / 1M characters" })]);
     expect(usage()[0].costUsd).toBeCloseTo(req.text.length * 15 / 1e6, 12);
+  });
+
+  it("saves matching batch clips with their timings and ignores clips for an older document revision", async () => {
+    const req = { text: "First. Second.", voice: "v", engine: "kittentts", parts: [["First."], ["Second."]], words: ["First.", "Second."], wordTimings: true };
+    const other = { ...req, text: "New wording." };
+    const key = cacheKey(req);
+    const form = new FormData();
+    const audio = encodeWav(voice(1), RATE);
+    form.set("3", audio, "audio");
+    form.set("4", audio, "audio");
+    form.set("manifest", JSON.stringify({ count: 2, clips: [
+      { index: 3, key, voiced: 0.8, words: "[[0,0.4],[0.5,1]]" },
+      { index: 4, key: "old-key" },
+    ] }));
+    server = serve(replies(new Response(form)));
+    const result = await savePreparedBatch("finished", [{ index: 3, request: req }, { index: 4, request: other }], new AbortController().signal);
+    expect(server.sent.map(r => [r.url, r.body])).toEqual([["/api/preparations/finished/audio", [3, 4]]]);
+    expect(result).toEqual({ count: 2, saved: new Set([key]) });
+    expect(await saved(req)).toMatchObject({ voiced: 0.8, duration: 1, mime: "audio/wav", starts: [0, 0.47], words: [{ start: 0, end: 0.4 }, { start: 0.5, end: 1 }] });
+    expect(await audioCache.keys()).toEqual([key]);
   });
 
   it("plays audio the web server prepared without generating or billing it again, and keeps it", async () => {

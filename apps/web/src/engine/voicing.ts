@@ -57,23 +57,28 @@ export function voicedShare(samples: Float32Array, sampleRate: number): number |
   const peak = powers.reduce((a, b) => Math.max(a, b), 0);
   if (!(peak > 0)) return undefined;
   let audible = 0, voiced = 0;
+  let previousLag = minLag;
   powers.forEach((power, k) => {
     if (power < peak * SILENT) return;
     audible += power;
     const at = k * hop;
     const energy = power * frame;
-    let best = 0;
-    for (let lag = minLag; lag <= maxLag; lag++) {
+    // Neighbouring voiced frames often share a pitch. Try the last match first,
+    // then test every other lag if necessary; the classification is identical.
+    for (let candidate = minLag; candidate <= maxLag; candidate++) {
+      const lag = candidate === minLag ? previousLag : candidate === previousLag ? minLag : candidate;
       let cross = 0, shifted = 0;
       for (let j = 0; j < frame; j++) {
         const y = x[at + j + lag];
         cross += x[at + j] * y;
         shifted += y * y;
       }
-      const r = cross / Math.sqrt(energy * shifted + 1e-12);
-      if (r > best) best = r;
+      if (cross / Math.sqrt(energy * shifted + 1e-12) > PERIODIC) {
+        voiced += power;
+        previousLag = lag;
+        break;
+      }
     }
-    if (best > PERIODIC) voiced += power;
   });
   return audible > 0 ? voiced / audible : undefined;
 }

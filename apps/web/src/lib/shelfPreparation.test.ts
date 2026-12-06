@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shelfPercent, shelfPreparation } from "./shelfPreparation";
+import { queueBookLine, shelfPercent, shelfPreparation } from "./shelfPreparation";
 
 const bella = { voiceId: "bella", name: "Bella", engine: "voicestudio" };
 const job = (docId: string, done: number, total: number) => ({ docId, voice: { id: "bella", name: "Bella", engine: "voicestudio" }, done, total });
@@ -76,5 +76,32 @@ describe("shelfPreparation", () => {
     expect(shelfPercent({ fraction: 0.001, complete: 0, chapters: 10 })).toBe(1);
     expect(shelfPercent({ fraction: 0, complete: 0, chapters: 10 })).toBe(0);
     expect(shelfPercent({ fraction: 1, complete: 10, chapters: 10 })).toBe(100);
+  });
+});
+
+describe("queueBookLine", () => {
+  const names = { many: "chapters", whole: "book" };
+
+  it("says a book is all made once only saving onto this device is left", () => {
+    const [tally] = shelfPreparation([
+      { id: "one", duration: 100, prepared: [{ ...bella, fraction: 1, stored: 1 }] },
+      { id: "two", duration: 100, prepared: [{ ...bella, fraction: 0.4, stored: 0.4 }] },
+      { id: "three", duration: 100, prepared: [] },
+    ], [{ ...job("two", 10, 10), status: "saving" }, { ...job("three", 10, 10), status: "saving" }]);
+    expect(tally.complete).toBe(1);
+    expect(tally.made).toBe(3);
+    const line = queueBookLine(tally, names);
+    expect(line.text).toBe("All 3 chapters made · 2 saving to this device");
+    // The ring follows what is stored here, not the made audio that is already all there.
+    expect(line.ring).toBeCloseTo((1 + 0.4) / 3);
+  });
+
+  it("counts chapters made, not only finished ones, while some are still being made", () => {
+    const [tally] = shelfPreparation([
+      { id: "one", duration: 100, prepared: [{ ...bella, fraction: 1 }] },
+      { id: "two", duration: 100, prepared: [] },
+      { id: "three", duration: 100, prepared: [] },
+    ], [{ ...job("two", 10, 10), status: "saving" }, job("three", 5, 10)]);
+    expect(queueBookLine(tally, names).text).toBe("83% of the book made · 2 of 3 chapters · 1 saving to this device");
   });
 });
