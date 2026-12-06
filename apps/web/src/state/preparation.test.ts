@@ -3,7 +3,7 @@ import { visualBlock, visualKey } from "../lib/visuals";
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JAMAICAN_PATOIS_VOICE_ID, FISH_PRESET_VOICES, OPENAI_VOICES, PRESET_VOICES } from "../data/voices";
-import { cacheKey, prepareInBackground, synthesize } from "../engine/providers";
+import { cacheKey, prepareInBackground, savePreparedBatch, synthesize } from "../engine/providers";
 import { prioritizePreparation } from "../engine/preparation";
 import { audioCache, db, docs, type DocRecord } from "../lib/db";
 import { codeKey } from "../lib/codeBlocks";
@@ -22,7 +22,7 @@ vi.hoisted(() => {
   vi.stubGlobal("localStorage", local);
 });
 
-vi.mock("../engine/providers", async (original) => ({ ...await original<typeof import("../engine/providers")>(), synthesize: vi.fn(), prepareInBackground: vi.fn() }));
+vi.mock("../engine/providers", async (original) => ({ ...await original<typeof import("../engine/providers")>(), synthesize: vi.fn(), savePreparedBatch: vi.fn(async () => null), prepareInBackground: vi.fn() }));
 vi.mock("../engine/preparation", async (original) => ({ ...await original<typeof import("../engine/preparation")>(), prioritizePreparation: vi.fn() }));
 vi.mock("../lib/patois", async (original) => ({ ...await original<typeof import("../lib/patois")>(), preparePatois: vi.fn() }));
 const [bella, jasper] = PRESET_VOICES;
@@ -141,6 +141,34 @@ describe("Library preparation queue", () => {
     expect(generated).toEqual(["First a.", "Second a."]);
     // The server was asked for the reading once.
     expect(prepareInBackground).toHaveBeenCalledTimes(1);
+  });
+
+  it("resumes at the first uncommitted batch after a disconnect", async () => {
+    const rec = { ...record("batch"), text: Array.from({ length: 64 }, (_, i) => `Passage ${i}.`).join("\n\n") };
+    await docs.put(rec);
+    vi.mocked(prepareInBackground).mockImplementation(async (requests, _start, progress) => {
+      progress?.(requests.length, requests.length, { id: "server-reading", state: "done", done: requests.length, total: requests.length });
+    });
+    const attempted: number[][] = [];
+    vi.mocked(savePreparedBatch).mockImplementation(async (_id, group) => {
+      attempted.push(group.map(p => p.index));
+      if (attempted.length === 2) throw new TypeError("Disconnected");
+      // A byte-limited response can return fewer passages than requested.
+      const accepted = group.slice(0, 20);
+      const records = accepted.map(({ request }) => ({
+        key: cacheKey(request), blob: new Blob(["clip"]), duration: 1, mime: "audio/mpeg", createdAt: 0,
+      }));
+      await audioCache.putMany(records);
+      return { count: records.length, saved: new Set(records.map(r => r.key)) };
+    });
+    usePreparation.getState().enqueue([rec], [bella]);
+    await settled();
+    expect(attempted.map(indices => indices[0])).toEqual([0, 20, 20, 40, 60]);
+    expect(attempted[0]).toHaveLength(32);
+    expect(await saved()).toHaveLength(64);
+    expect(usePreparation.getState().jobs[0]).toMatchObject({ status: "ready", done: 64 });
+    expect(prepareInBackground).toHaveBeenCalledTimes(1);
+    expect(synthesize).not.toHaveBeenCalled();
   });
 
   it("finishes a reading already saved on this device without asking for any passage again", async () => {

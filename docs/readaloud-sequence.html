@@ -546,7 +546,7 @@ const SEQS = {
                     d: "preparedAudio looks the cache key up in the jobs saved in localStorage. 404 or 410 (expired, or the device already had it) falls back to normal generation.",
                     code: [SRC + "engine/preparation.ts#export async function preparedAudio(", "apps/web/vite.prepare.ts#async audio("] },
                   { f: "SV", to: "PR", t: "ret", n: "stored clip" },
-                  { f: "PR", to: "PR", t: "self", n: "check for noise (garbled → ask for a fresh take)", code: [SRC + "engine/providers.ts#if (chunk.source"] },
+                  { f: "PR", to: "PR", t: "self", n: "check for noise (garbled → ask for a fresh take)", code: [SRC + "engine/providers.ts#const chunk = prepared && !garbled"] },
                 ] },
                 { g: "no speech server configured (bundled iOS app)", rows: [
                   { f: "PR", to: "PR", t: "self", n: "baseFor() is empty → ApiUnreachable", say: "An iOS app running its bundled files has no built-in proxy, and no speech server was set, so there is nowhere to send the request. (Loaded from the deployed server, the iOS app uses the proxy like the browser.)", code: [SRC + "engine/providers.ts#if (!base", SRC + "lib/speechServer.ts#export function resolveApiBase("] },

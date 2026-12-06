@@ -320,12 +320,25 @@ export function chooseAudioLimit(choice: AudioLimitChoice): Promise<void> {
   return (upkeep ?? Promise.resolve()).then(keepWithinLimit);
 }
 
+function audioWritten(bytes: number, count: number) {
+  if (stored !== null) stored += bytes;
+  unmeasured += count;
+  if (unmeasured >= REMEASURE_AFTER) stored = null;
+  if (stored === null || limit === null || stored > limit) void keepWithinLimit();
+  notifyAudio();
+}
+
 export const audioCache = {
   get: async (key: string) => (await db()).get("audio", key),
   /** Read coverage without loading audio blobs into memory. */
   keys: async () => (await db()).getAllKeys("audio"),
   /** Whether a clip is saved, without loading its audio. */
   has: async (key: string) => (await (await db()).getKey("audio", key)) !== undefined,
+  /** Check a reading in one read transaction, without loading any audio blobs. */
+  async hasMany(keys: string[]): Promise<boolean[]> {
+    const { store } = (await db()).transaction("audio");
+    return Promise.all(keys.map(async key => (await store.getKey(key)) !== undefined));
+  },
   subscribe(listener: () => void) {
     audioListeners.add(listener);
     return () => { audioListeners.delete(listener); };
@@ -347,10 +360,7 @@ export const audioCache = {
       }
       throw error;
     }
-    if (stored !== null) stored += bytes;
-    if (++unmeasured >= REMEASURE_AFTER) stored = null;
-    if (stored === null || limit === null || stored > limit) void keepWithinLimit();
-    notifyAudio();
+    audioWritten(bytes, 1);
   },
   /**
    * Save many clips at once, as an import does: a batch per transaction, then one check of the limit.
@@ -359,9 +369,8 @@ export const audioCache = {
   async putMany(records: AudioRecord[]) {
     if (!records.length) return;
     const tx = (await db()).transaction("audio", "readwrite");
-    for (const rec of records) void tx.store.put({ ...rec, bytes: rec.blob.size });
     try {
-      await tx.done;
+      await Promise.all([tx.done, ...records.map(rec => tx.store.put({ ...rec, bytes: rec.blob.size }))]);
     } catch (error) {
       if ((error as { name?: string } | null)?.name === "QuotaExceededError" && !fullAnnounced) {
         fullAnnounced = true;
@@ -369,9 +378,7 @@ export const audioCache = {
       }
       throw error;
     }
-    stored = null;
-    void keepWithinLimit();
-    notifyAudio();
+    audioWritten(records.reduce((total, rec) => total + rec.blob.size, 0), records.length);
   },
   /** Remove these clips; keys not saved are ignored. */
   async remove(keys: Iterable<string>) {

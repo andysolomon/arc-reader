@@ -10,6 +10,7 @@ import { SpeechActivity } from "./vite.speech-activity";
 import { HostPressure } from "./vite.host-pressure";
 import { mp3VoicedShare, opusVoicedShare } from "./vite.voicing";
 import { isOggOpus, oggToWebm } from "./src/lib/webmOpus";
+import { PREPARED_BATCH_SIZE, type PreparedBatchManifest } from "./src/lib/preparedBatch";
 import { sendJson } from "./vite.json";
 import { GARBLED_BELOW, GARBLED_RETRIES } from "./src/engine/voicing";
 
@@ -24,7 +25,7 @@ interface Job extends PreparationStatus {
   /** It also takes its machine from the reading being prepared there, which resumes afterwards. */
   urgent?: boolean;
 }
-interface Audio { body: Buffer; type: string; duration?: string; words?: string }
+interface Audio { body: Buffer; type: string; duration?: string; words?: string; voiced?: number }
 class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -392,6 +393,32 @@ export class PreparationService {
     return this.audioFor(job.requests[index], () => job.state === "running" && this.active.has(job.id), worker);
   }
 
+  /** Only serve finished readings here. A device download must never start synthesis. */
+  async audioBatch(id: string, indices: number[]) {
+    const job = await this.job(id);
+    if (job.state !== "done") throw new HttpError(409, "This reading is not finished.");
+    if (!indices.length || indices.length > PREPARED_BATCH_SIZE || indices.some(i => !Number.isInteger(i) || i < 0 || i >= job.total)) {
+      throw new HttpError(400, "Invalid passage indices.");
+    }
+    const form = new FormData();
+    const manifest: PreparedBatchManifest = { count: 0, clips: [] };
+    let bytes = 0;
+    for (const index of indices) {
+      try {
+        const { body, type, duration, words, voiced } = await this.audio(id, index);
+        if (bytes && bytes + body.length > 4 * 1024 * 1024) break;
+        form.append(String(index), new Blob([new Uint8Array(body)], { type }), "audio");
+        manifest.clips.push({ index, key: job.requests[index].key, duration, words, voiced });
+        bytes += body.length;
+      } catch (error) {
+        if (!(error instanceof HttpError && error.status === 410)) throw error;
+      }
+      manifest.count++;
+    }
+    form.set("manifest", JSON.stringify(manifest));
+    return new Response(form);
+  }
+
   /** Adopt an existing device clip; this never starts synthesis or changes job assignments. */
   async publish(id: string, index: number, audio: Audio) {
     const job = await this.job(id);
@@ -450,7 +477,7 @@ export class PreparationService {
             type = "audio/webm";
           }
           const voiced = type.includes("mpeg") ? await mp3VoicedShare(body) : type.includes("webm") ? await opusVoicedShare(body, this.ffmpeg) : undefined;
-          const metadata = { type, duration: response.headers.get("x-duration") || undefined, words: response.headers.get("x-word-timings") || undefined };
+          const metadata = { type, voiced, duration: response.headers.get("x-duration") || undefined, words: response.headers.get("x-word-timings") || undefined };
           if (!best || (voiced ?? 1) > (best.voiced ?? 1)) best = { body, metadata, voiced };
           if (voiced === undefined || voiced >= GARBLED_BELOW || take >= GARBLED_RETRIES) break;
           console.warn(`Prepared speech came back garbled (voiced ${voiced.toFixed(2)}); asking again: ${item.text.slice(0, 60)}`);
@@ -580,6 +607,15 @@ export function audioPreparation(env: Record<string, string>, activity?: SpeechA
         // Every open app polls this list; an unchanged list answers 304 with no body.
         if (req.method === "GET" && path === "/") return sendJson(req, res, 200, await service.list(), { etag: true });
         if (req.method === "POST" && path === "/") return send(res, 202, await service.submit(await body(req)));
+        const batch = /^\/([a-f0-9-]{36})\/audio$/.exec(path);
+        if (batch && req.method === "POST") {
+          const indices: unknown = await body(req);
+          if (!Array.isArray(indices)) throw new HttpError(400, "Expected passage indices.");
+          const response = await service.audioBatch(batch[1], indices);
+          const bytes = Buffer.from(await response.arrayBuffer());
+          res.writeHead(200, { "content-type": response.headers.get("content-type")!, "cache-control": "no-store", "content-length": bytes.length });
+          return res.end(bytes);
+        }
         const match = /^\/([a-f0-9-]{36})(?:\/audio\/(\d+)|\/(priority))?$/.exec(path);
         if (!match) throw new HttpError(404, "Not found.");
         if (match[3]) {
@@ -604,7 +640,7 @@ export function audioPreparation(env: Record<string, string>, activity?: SpeechA
         }
         if (req.method === "GET" && match[2] !== undefined) {
           const audio = await service.audio(match[1], Number(match[2]));
-          res.writeHead(200, { "content-type": audio.type, "cache-control": "no-store", ...(audio.duration ? { "x-duration": audio.duration } : {}), ...(audio.words ? { "x-word-timings": audio.words } : {}) });
+          res.writeHead(200, { "content-type": audio.type, "cache-control": "no-store", ...(audio.voiced !== undefined ? { "x-voiced": String(audio.voiced) } : {}), ...(audio.duration ? { "x-duration": audio.duration } : {}), ...(audio.words ? { "x-word-timings": audio.words } : {}) });
           return res.end(audio.body);
         }
         if (req.method === "GET") return send(res, 200, await service.get(match[1]));

@@ -3,15 +3,16 @@ import { audioCache } from "../lib/db";
 import { hash } from "../lib/hash";
 import { estimateDuration, splitWords } from "../lib/segment";
 import { addUsage, isTokenSpeechModel } from "../lib/usage";
-import { analyzeClip, clipVoicedShare, joinClips, measureDuration, proportionalStarts } from "./audio";
-import { GARBLED_BELOW, GARBLED_RETRIES } from "./voicing";
+import { analyzePcm, decodeMono, analyzeClip, clipVoicedShare, joinClips, measureDuration, proportionalStarts } from "./audio";
+import { GARBLED_BELOW, GARBLED_RETRIES, voicedShare } from "./voicing";
 import { readSpeechStream } from "./speechStream";
 import { ApiBusy, ApiRejected, ApiUnreachable, LOCAL_ENGINE, type Chunk, type TtsRequest } from "./types";
-import type { WordTiming } from "../lib/db";
+import type { PreparedClip } from "../lib/preparedBatch";
+import type { AudioRecord, WordTiming } from "../lib/db";
 import { OPENAI_ACCENTS, STEADY_NARRATION } from "../data/voices";
 import { isBundledApp, isNativeApp } from "../lib/native";
 import { resolveApiBase, speechEndpoint, withSpeechAuth } from "../lib/speechServer";
-import { announcePreparation, hasActivePreparation, prepareAudio, preparedAudio, type PreparationRequest, type PreparationStatus } from "./preparation";
+import { announcePreparation, hasActivePreparation, prepareAudio, preparedAudio, preparedAudioBatch, type PreparationRequest, type PreparationStatus } from "./preparation";
 import { voiceRevision } from "./voiceRevisions";
 import { canPlayWebmOpus, isOggOpus, oggToWebm } from "../lib/webmOpus";
 
@@ -351,15 +352,20 @@ export async function fromCache(req: TtsRequest): Promise<Chunk | null> {
   }
 }
 
-export async function toCache(req: TtsRequest, chunk: Chunk) {
+function audioRecord(req: TtsRequest, chunk: Chunk): AudioRecord {
+  return {
+    key: cacheKey(req), blob: chunk.audio!, mime: chunk.mime ?? "audio/mpeg", duration: chunk.duration, words: chunk.words,
+    starts: chunk.starts, lead: chunk.lead, tail: chunk.tail, loudness: chunk.loudness, voiced: chunk.voiced, createdAt: Date.now(),
+  };
+}
+
+export async function toCache(req: TtsRequest, chunk: Chunk, required = false) {
   if (!chunk.audio) return;
   try {
-    await audioCache.put({
-      key: cacheKey(req), blob: chunk.audio, mime: chunk.mime ?? "audio/mpeg", duration: chunk.duration, words: chunk.words,
-      starts: chunk.starts, lead: chunk.lead, tail: chunk.tail, loudness: chunk.loudness, voiced: chunk.voiced, createdAt: Date.now(),
-    });
+    await audioCache.put(audioRecord(req, chunk));
   } catch {
-    /* Playback goes on without a saved copy. A full device is announced by the cache (audioCache.onNotice). */
+    if (required) throw new Error("Could not save prepared audio. Free some storage and retry.");
+    /* Playback goes on without a saved copy. A full device is announced by the cache. */
   }
 }
 
@@ -432,6 +438,8 @@ export interface SynthOptions extends TtsRequest {
   fallbackLocal?: boolean;
   /** When true the API is skipped (local engine chosen, local voice, or we are known to be offline) */
   forceLocal?: boolean;
+  /** Preparing for offline use must surface a failed device write. */
+  requireSaved?: boolean;
   onOffline?: () => void;
   onOnline?: () => void;
   onRejected?: (message: string) => void;
@@ -450,7 +458,8 @@ export async function prepareInBackground(requests: SynthOptions[], start: numbe
   // taken from the reading the server is about to start, not asked for a second time.
   const submitted = requests.some((r) => r.engine === PHONON_ENGINE) ? announcePreparation(items.map((item) => item.key)) : undefined;
   try {
-    await Promise.all(items.map(async (item, index) => { item.cached = !!await fromCache(requests[index]); }));
+    const cached = await audioCache.hasMany(items.map(item => item.key)).catch(() => []);
+    items.forEach((item, i) => { item.cached = cached[i] ?? false; });
     signal?.throwIfAborted();
     if (items.every((item) => item.cached) && !hasActivePreparation(items)) {
       progress?.(items.length, items.length);
@@ -501,31 +510,13 @@ export async function synthesize(opts: SynthOptions): Promise<Chunk> {
   if (reused) return reused;
   try {
     const prepared = preparesOnServer(opts.engine) ? await preparedAudio(cacheKey(opts), opts.signal) : null;
-    let chunk: Chunk;
-    if (prepared) {
-      // Feed stored responses through the same parsers as fresh speech, including
-      // the legacy JSON contract, without issuing another synthesis request.
-      // A device that cannot play the server's Opus generates its own MP3 instead.
-      chunk = await preparedChunk(prepared, opts) ?? await apiSynthesize(opts);
-      // The web server checks what it prepares; this catches clips it stored before it did.
-      if (chunk.source === "cache" && checksVoicing(opts.engine) && chunk.audio) {
-        chunk.voiced = await clipVoicedShare(chunk.audio);
-        if (garbled(chunk.voiced)) chunk = await apiSynthesize(opts);
-      }
-    } else {
-      chunk = await apiSynthesize(opts);
-    }
-    opts.onOnline?.();
-    if (opts.wordTimings && chunk.audio && opts.words?.length) {
-      try {
-        chunk.words = (await fetchWordTimings(chunk.audio, opts.words, opts.signal)) ?? undefined;
-      } catch (e) {
-        if ((e as Error).name === "AbortError") throw e;
-        /* timings are optional: keep the estimate */
-      }
-    }
-    await locateSentences(chunk, opts.parts);
-    await toCache(opts, chunk);
+    const score = prepared?.headers.get("x-voiced");
+    const clip = prepared && await preparedChunk({
+      blob: await prepared.blob(), duration: prepared.headers.get("x-duration") ?? undefined,
+      words: prepared.headers.get("x-word-timings") ?? undefined, voiced: score ? Number(score) : undefined,
+    }, opts);
+    const chunk = await renderAudio(opts, clip);
+    await toCache(opts, chunk, opts.requireSaved);
     return chunk;
   } catch (e) {
     if ((e as Error).name === "AbortError") throw e;
@@ -537,21 +528,70 @@ export async function synthesize(opts: SynthOptions): Promise<Chunk> {
   }
 }
 
-async function preparedChunk(response: Response, req: TtsRequest): Promise<Chunk | null> {
+async function renderAudio(opts: SynthOptions, prepared: Chunk | null): Promise<Chunk> {
+  // A device that cannot play the server's format asks for its own. A low voicing
+  // score also needs a fresh take, including on clips saved before the server checked.
+  const chunk = prepared && !garbled(prepared.voiced) ? prepared : await apiSynthesize(opts);
+  opts.onOnline?.();
+  if (opts.wordTimings && chunk.audio && opts.words?.length && (chunk !== prepared || chunk.words?.length !== opts.words.length)) {
+    try {
+      chunk.words = (await fetchWordTimings(chunk.audio, opts.words, opts.signal)) ?? chunk.words;
+    } catch (e) {
+      if ((e as Error).name === "AbortError") throw e;
+      /* timings are optional: keep the estimate */
+    }
+  }
+  await locateSentences(chunk, opts.parts);
+  return chunk;
+}
+
+async function preparedChunk(clip: PreparedClip, req: SynthOptions): Promise<Chunk | null> {
   const estimate = estimateDuration(splitWords(req.text));
-  if (response.headers.get("content-type")?.includes("webm") && !canPlayWebmOpus()) {
-    await response.body?.cancel();
-    return null;
-  }
-  if (response.headers.get("content-type")?.includes("json")) {
-    const data = await response.json() as { audio: string; mime?: string; duration?: number; words?: unknown };
+  const { blob } = clip;
+  if (blob.type.includes("webm") && !canPlayWebmOpus()) return null;
+  let chunk: Chunk;
+  if (blob.type.includes("json")) {
+    const data = JSON.parse(await blob.text()) as { audio: string; mime?: string; duration?: number; words?: unknown };
     const mime = data.mime || "audio/mpeg";
-    return { source: "cache", audio: b64ToBlob(data.audio, mime), mime, duration: data.duration || estimate, words: parseWords(data.words) };
+    chunk = { source: "cache", audio: b64ToBlob(data.audio, mime), mime, duration: data.duration || estimate, words: parseWords(data.words) };
+  } else {
+    let words: WordTiming[] | undefined;
+    try { words = parseWords(JSON.parse(clip.words || "null")); } catch { /* optional */ }
+    chunk = { source: "cache", audio: blob, mime: blob.type || "audio/mpeg", duration: Number(clip.duration) || estimate, words };
   }
-  const audio = await response.blob();
-  let words: WordTiming[] | undefined;
-  try { words = parseWords(JSON.parse(response.headers.get("x-word-timings") || "null")); } catch { /* optional */ }
-  return { source: "cache", audio, mime: audio.type || "audio/mpeg", duration: Number(response.headers.get("x-duration")) || await measureDuration(audio, estimate), words };
+  // Measure duration, sentence boundaries and (for older clips) voicing in one decode.
+  if (Number.isFinite(clip.voiced)) chunk.voiced = clip.voiced;
+  const pcm = await decodeMono(chunk.audio!);
+  if (pcm) {
+    const analysis = analyzePcm(pcm.samples, pcm.sampleRate, req.parts?.map(part => part.length) ?? [1]);
+    Object.assign(chunk, analysis, { starts: req.parts && req.parts.length > 1 ? analysis.starts : undefined });
+    if (checksVoicing(req.engine)) chunk.voiced ??= voicedShare(pcm.samples, pcm.sampleRate);
+  }
+  return chunk;
+}
+
+/** Persist the matching clips in one transaction. Missing clips use the normal passage path. */
+export async function savePreparedBatch(id: string, passages: { index: number; request: SynthOptions }[], signal: AbortSignal) {
+  const batch = await preparedAudioBatch(id, passages.map(p => p.index), signal);
+  if (!batch) return null;
+  const unique = new Map(passages.slice(0, batch.count).map(({ request }) => [cacheKey(request), request]));
+  const clips = [...unique].filter(([key]) => batch.clips.has(key));
+  const records: AudioRecord[] = [];
+  // Overlap browser decodes, bounding the amount of uncompressed audio in memory.
+  // Provider work (optional word timing or a replacement take) stays sequential.
+  for (let i = 0; i < clips.length; i += 4) {
+    signal.throwIfAborted();
+    const decoded = await Promise.all(clips.slice(i, i + 4).map(async ([key, request]) => ({
+      request, chunk: await preparedChunk(batch.clips.get(key)!, request),
+    })));
+    for (const { request, chunk } of decoded) {
+      signal.throwIfAborted();
+      records.push(audioRecord(request, await renderAudio(request, chunk)));
+    }
+  }
+  signal.throwIfAborted();
+  await audioCache.putMany(records);
+  return { count: batch.count, saved: new Set(records.map(r => r.key)) };
 }
 
 /**
