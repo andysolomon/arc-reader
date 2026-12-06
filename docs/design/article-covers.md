@@ -61,7 +61,7 @@ touching the rest:
 | --- | --- | --- |
 | `CoverSettings` | Model, size, limits, key | `coverConfig(env)` |
 | `CoverFiles` | Manifests, art, sheets, the day's count; atomic writes | `CoverFiles.layer` (node:fs) |
-| `ImageModel` | One picture for one prompt | `ImageModel.layerOpenAi(fetch)` |
+| `ImageModel` | One picture for one prompt | `codexArtist()`, `ImageModel.layerSvg` or `ImageModel.layerOpenAi` |
 | `ArtDirector` | What each cover should show | `ArtDirector.layerChat(keys, url)` or `layerNone` |
 | `Documents` | A document by id | `Documents.layerLibrary(libraryService)` |
 | `Covers` | Reconcile, queue, draw, report | `Covers.layer` |
@@ -162,7 +162,7 @@ All under `/api/covers`, behind the app's access gate.
 
 `status` is `queued`, `generating`, `ready`, `failed` or `blocked`. `held` is set while queued
 covers wait on more than their turn: `limit` (the day's limit), `credits` (the drawing service
-has no credits), `key` (no OpenCode key) or `busy` (a rate or usage limit that outlasted the
+has no credits), `key` (missing drawing credentials or Codex login) or `busy` (a rate or usage limit that outlasted the
 retries). A held queue sends one cover every minute (five for `credits`) and fails none, since
 nothing was drawn or billed.
 
@@ -189,8 +189,8 @@ the root `.env` through Terraform into `readaloud-config`.
 | `COVERS` | on | `off` makes none and answers 503 |
 | `COVER_DAILY_LIMIT` | `200` | New section art in any 24 hours |
 | `COVER_ARTICLE_DAILY_LIMIT` | `20` | New article covers in any 24 hours, counted apart from sections |
-| `COVER_ARTIST` | `opencode` | `opencode`: a chat model on `LLM_URL` draws SVG with the summaries key. `openai`: OpenAI's image model with `OPENAI_API_KEY` |
-| `COVER_SVG_MODEL` | `gpt-6-luna` | The `opencode` artist's model |
+| `COVER_ARTIST` | `codex` | `codex` draws SVG through the Codex CLI signed in with ChatGPT. `opencode`: a chat model on `LLM_URL` draws SVG with the summaries key. `openai`: OpenAI's image model with `OPENAI_API_KEY` |
+| `COVER_SVG_MODEL` | `gpt-6.2-sol` for Codex, `gpt-6-luna` for OpenCode | Override the SVG model. A pre-existing Go model override without an explicit artist continues to use `LLM_URL`. |
 | `COVER_IMAGE_MODEL` | `gpt-image-2` | The `openai` artist's model; it and the three below apply to it alone |
 | `COVER_IMAGE_QUALITY` | `low` | |
 | `COVER_IMAGE_SIZE` | `1024x1024` | |
@@ -198,8 +198,7 @@ the root `.env` through Terraform into `readaloud-config`.
 | `COVER_WORKERS` | `1` | 1 to 4 |
 | `COVER_DIRECTION_MODEL` | `muse-spark-1.3-contributor` | On `LLM_URL`, with the summaries key |
 
-Changing the artist, the model, size or quality, or `COVER_STYLE` in `covers.ts`, changes every asset
-fingerprint: covers are then redrawn as documents are opened or changed, not all at once.
+Switching to Sol reuses completed Luna, Kimi and OpenAI image covers for matching text. New or edited text uses the selected artist.
 
 ## Tests
 

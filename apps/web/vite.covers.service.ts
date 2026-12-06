@@ -48,17 +48,14 @@ export interface CoverConfig {
   /** Where manifests, art and the day's count are kept */
   directory: string;
   enabled: boolean;
-  /**
-   * Who draws: a text model on OpenCode Go, drawing SVG under the chat subscription, or
-   * OpenAI's image model, billed per picture.
-   */
-  artist: "opencode" | "openai";
-  /** OpenAI's key, for the `openai` artist; the OpenCode key is the one the summaries use */
+  /** SVG from a ChatGPT subscription or OpenCode, or raster art from OpenAI */
+  artist: "codex" | "opencode" | "openai";
+  /** Server-side key for the OpenAI image endpoint */
   apiKey: string;
   baseUrl: string;
-  /** The model that draws: an image model for `openai`, a chat model for `opencode` */
+  /** The image or chat model that renders the illustration */
   model: string;
-  /** Models whose art for the same text is kept rather than drawn again: the other artist's */
+  /** Models whose existing art for the same text can be reused */
   reuse: string[];
   size: string;
   quality: string;
@@ -83,19 +80,29 @@ const whole = (value: string | undefined, fallback: number, min: number, max: nu
   return value && Number.isInteger(n) && n >= min ? Math.min(n, max) : fallback;
 };
 
+const SOL_MODEL = "gpt-6.2-sol";
+const GO_MODEL = "gpt-6-luna";
+const KIMI_MODEL = "kimi-k3.1-pro";
+
 export function coverConfig(env: Record<string, string | undefined>, directory: string): CoverConfig {
-  const artist = env.COVER_ARTIST === "openai" ? "openai" : "opencode";
+  // Existing SVG model overrides selected a model on LLM_URL before the Codex artist was available.
+  const goOverride = env.COVER_SVG_MODEL && env.COVER_SVG_MODEL !== SOL_MODEL;
+  const artist = env.COVER_ARTIST === "openai" ? "openai"
+    : env.COVER_ARTIST === "opencode" || (!env.COVER_ARTIST && goOverride) ? "opencode" : "codex";
+  const svgModel = env.COVER_SVG_MODEL || (artist === "opencode" ? GO_MODEL : SOL_MODEL);
+  const imageModel = env.COVER_IMAGE_MODEL || "gpt-image-2";
+  const model = artist === "openai" ? imageModel : svgModel;
   return {
     directory,
     enabled: !/^(?:off|0|false|no)$/i.test(env.COVERS ?? ""),
     artist,
     apiKey: env.OPENAI_API_KEY ?? "",
     baseUrl: (env.OPENAI_URL || "https://api.openai.com").replace(/\/$/, "").replace(/\/v1$/, ""),
-    model: artist === "openai" ? env.COVER_IMAGE_MODEL || "gpt-image-2" : env.COVER_SVG_MODEL || "gpt-6-luna",
-    reuse: [artist === "openai" ? env.COVER_SVG_MODEL || "gpt-6-luna" : env.COVER_IMAGE_MODEL || "gpt-image-2"],
+    model,
+    reuse: [...new Set([imageModel, svgModel, SOL_MODEL, GO_MODEL, KIMI_MODEL])].filter((other) => other !== model),
     size: env.COVER_IMAGE_SIZE || "1024x1024",
     quality: env.COVER_IMAGE_QUALITY || "low",
-    format: artist === "opencode" ? "svg" : env.COVER_IMAGE_FORMAT === "png" ? "png" : "webp",
+    format: artist !== "openai" ? "svg" : env.COVER_IMAGE_FORMAT === "png" ? "png" : "webp",
     dailyLimit: whole(env.COVER_DAILY_LIMIT, 200, 0, 100_000),
     articleDailyLimit: whole(env.COVER_ARTICLE_DAILY_LIMIT, 20, 0, 100_000),
     workers: whole(env.COVER_WORKERS, 1, 1, 4),
@@ -310,7 +317,7 @@ export class ImageModel extends Context.Service<ImageModel, {
           try: (signal) => fetchImpl(`${base}/v1/chat/completions`, {
             method: "POST",
             headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "user-agent": "readaloud/0.1", "x-opencode-session": "readaloud-covers" },
-            body: JSON.stringify({ model: settings.model, max_tokens: 16_000, messages: svgMessages(prompt) }),
+            body: JSON.stringify({ model: settings.model, max_tokens: 16_000, messages: svgMessages(prompt), ...(settings.model === KIMI_MODEL ? { reasoning_effort: "low" } : {}) }),
             signal,
           }),
           catch: () => refused("OpenCode could not be reached. Retry the cover.", true),
@@ -479,7 +486,7 @@ export class Covers extends Context.Service<Covers, {
       const director = yield* ArtDirector;
       const documents = yield* Documents;
       // OpenCode's key is looked up when a cover is drawn, since it can be added in Settings at any time.
-      const configured = settings.enabled && (settings.artist === "opencode" || !!settings.apiKey);
+      const configured = settings.enabled && (settings.artist !== "openai" || !!settings.apiKey);
 
       /** One writer at a time: phones, the library and the workers all change the same manifests. */
       const exclusive = Semaphore.withPermit(yield* Semaphore.make(1));

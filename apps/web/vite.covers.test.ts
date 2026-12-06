@@ -9,7 +9,7 @@ import type { DocRecord } from "./src/lib/db";
 import type { CoverLibrary, DocCovers } from "./src/lib/coverProtocol";
 import { newDocRecord } from "./src/lib/docRecord";
 import { LibraryService } from "./vite.library";
-import { ArtDirector, Covers, coverConfig, type CoverConfig } from "./vite.covers.service";
+import { ArtDirector, Covers, ImageError, coverConfig, type CoverConfig } from "./vite.covers.service";
 import { coverMiddleware, coverRuntime, followLibrary, type CoverRuntime } from "./vite.covers";
 import { coverPrompt } from "./vite.covers.prompt";
 import { coverPlan } from "./src/lib/covers";
@@ -43,8 +43,8 @@ afterEach(async () => {
 
 // The fixture is a PNG; WebP, the default, has a test of its own.
 const config = (over: Partial<CoverConfig> = {}): CoverConfig => ({ ...coverConfig({ COVER_ARTIST: "openai", OPENAI_API_KEY: "secret", COVER_IMAGE_FORMAT: "png" }, directory), retryDelayMs: 1, ...over });
-function start(docs: DocRecord[], upstream: typeof fetch, over: Partial<CoverConfig> = {}, director?: Parameters<typeof coverRuntime>[0]["director"], opencode?: Parameters<typeof coverRuntime>[0]["opencode"]) {
-  const runtime = coverRuntime({ config: config(over), documents: { documents: async () => docs }, fetch: upstream, ...(director ? { director } : {}), ...(opencode ? { opencode } : {}) });
+function start(docs: DocRecord[], upstream: typeof fetch, over: Partial<CoverConfig> = {}, director?: Parameters<typeof coverRuntime>[0]["director"], opencode?: Parameters<typeof coverRuntime>[0]["opencode"], codex?: Parameters<typeof coverRuntime>[0]["codex"]) {
+  const runtime = coverRuntime({ codex, config: config(over), documents: { documents: async () => docs }, fetch: upstream, ...(director ? { director } : {}), ...(opencode ? { opencode } : {}) });
   runtimes.push(runtime);
   return runtime;
 }
@@ -405,15 +405,32 @@ describe("art direction", () => {
   });
 });
 
-describe("drawn as SVG by a model on OpenCode Go", () => {
+describe("drawn as SVG by a chat model", () => {
   const drawing = `<svg viewBox="0 0 640 512">${Array.from({ length: 12 }, (_, i) => `<line x1="${i * 10}" y1="0" x2="${i * 10}" y2="90"/>`).join("")}<script>alert(1)</script></svg>`;
   const chat = (content: string) => Response.json({ choices: [{ message: { content } }] });
-  const svgConfig = () => ({ ...coverConfig({}, directory), retryDelayMs: 1, holdMs: { credits: 400, busy: 400, key: 400 } });
+  const svgConfig = () => ({ ...coverConfig({ COVER_ARTIST: "opencode" }, directory), retryDelayMs: 1, holdMs: { credits: 400, busy: 400, key: 400 } });
   const opencode = (key = "go-key") => ({ keys: { key: async () => ({ key }) }, upstream: "https://opencode.test/zen/go/" });
 
-  it("is the artist unless OpenAI is asked for, and needs no OpenAI key", () => {
-    expect(coverConfig({}, directory)).toMatchObject({ artist: "opencode", model: "gpt-6-luna", format: "svg" });
+  it("defaults to Sol and preserves the existing artist and Go model overrides", () => {
+    expect(coverConfig({}, directory)).toMatchObject({ artist: "codex", model: "gpt-6.2-sol", format: "svg", reuse: expect.arrayContaining(["gpt-6-luna", "kimi-k3.1-pro"]) });
+    expect(coverConfig({ COVER_SVG_MODEL: "kimi-k3.1-pro" }, directory)).toMatchObject({ artist: "opencode", model: "kimi-k3.1-pro" });
     expect(coverConfig({ COVER_ARTIST: "openai" }, directory)).toMatchObject({ artist: "openai", model: "gpt-image-2", format: "webp" });
+  });
+
+  it("draws with Sol through the subscription when the Codex login becomes available", async () => {
+    const draw = vi.fn(async (_model: string, _prompt: string, _signal: AbortSignal) => drawing);
+    draw.mockRejectedValueOnce(new ImageError({ message: "Sign in to Codex.", retryable: false, hold: "key" }));
+    const upstream = vi.fn<typeof fetch>();
+    const config = coverConfig({}, directory);
+    const runtime = start([doc("a", "One paragraph only.")], upstream, { ...config, holdMs: { ...config.holdMs, key: 350 } }, undefined, opencode(), draw);
+    await ensure(runtime, "a");
+    await vi.waitFor(async () => expect((await covers(runtime, "a")).held).toBe("key"));
+    const [done] = (await settled(runtime, "a")).covers;
+    expect(done.url).toMatch(/\.svg$/);
+    expect(draw).toHaveBeenCalledWith("gpt-6.2-sol", expect.stringContaining("One paragraph only."), expect.any(AbortSignal));
+    expect(upstream).not.toHaveBeenCalled();
+    const bytes = await runtime.runPromise(Covers.use((service) => service.image(done.url!.split("/").at(-1)!)));
+    expect(Option.getOrThrow(bytes).toString("utf8")).not.toContain("script");
   });
 
   it("asks the chat model for a drawing, keeps only its lines, and serves it so it can run nothing", async () => {
@@ -427,7 +444,7 @@ describe("drawn as SVG by a model on OpenCode Go", () => {
     expect(url).toBe("https://opencode.test/zen/go/v1/chat/completions");
     expect((init.headers as Record<string, string>).authorization).toBe("Bearer go-key");
     const body = JSON.parse(init.body as string);
-    expect(body.model).toBe("gpt-6-luna");
+    expect(body).toMatchObject({ model: "gpt-6-luna", max_tokens: 16_000 });
     expect(body.messages[1].content).toContain("One paragraph only.");
     const bytes = (await runtime.runPromise(Covers.use((service) => service.image(cover.url!.split("/").at(-1)!)))).pipe(Option.getOrThrow).toString("utf8");
     expect(bytes.startsWith("<svg ")).toBe(true);

@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect, Layer, ManagedRuntime, Option, Schema } from "effect";
 import type { Connect, Plugin } from "vite";
 import type { DocRecord } from "./src/lib/db";
+import { codexArtist, type drawWithCodex } from "./vite.covers.codex";
 import { LlmKeyStore } from "./vite.llm";
 import { sendJson } from "./vite.json";
 import type { LibraryChanges } from "./vite.library";
@@ -16,12 +17,14 @@ export interface CoverParts {
   fetch?: typeof fetch;
   /** Decides what each cover shows; without one, covers are drawn from their text alone */
   director?: Layer.Layer<ArtDirector, never, CoverSettings>;
+  codex?: typeof drawWithCodex;
   /** Where the `opencode` artist draws: the summaries' key and endpoint */
   opencode?: { keys: { key(): Promise<{ key: string }> }; upstream: string };
 }
 
-export function coverLayer({ config, documents, fetch: fetchImpl = fetch, director = ArtDirector.layerNone, opencode }: CoverParts) {
+export function coverLayer({ config, documents, fetch: fetchImpl = fetch, director = ArtDirector.layerNone, opencode, codex }: CoverParts) {
   const artist = config.artist === "openai" ? ImageModel.layerOpenAi(fetchImpl)
+    : config.artist === "codex" ? codexArtist(codex)
     : opencode ? ImageModel.layerSvg(opencode.keys, opencode.upstream, fetchImpl)
     : ImageModel.layerNone;
   return Covers.layer.pipe(
