@@ -386,7 +386,11 @@ export class PreparationService {
     if (job.requests[index].cached) throw new HttpError(410, "This passage was already cached on the device.");
     // Playback can observe queued work, but cannot bypass the reading's machine
     // reservation by starting a second voice on an occupied worker.
-    while (job.state === "running" && !this.active.has(job.id) && !job.completed.includes(index)) await this.wait(job);
+    // Phonon has a separate live speech route. A queued reading may be hours from
+    // its turn: check for an existing clip, then let the player use that route.
+    if (job.requests[index].engine !== PHONON_ENGINE) {
+      while (job.state === "running" && !this.active.has(job.id) && !job.completed.includes(index)) await this.wait(job);
+    }
     // Only read completed or in-flight work; playback never starts a cancelled job.
     if (job.state === "error" && !job.completed.includes(index)) throw new HttpError(410, "This passage was not prepared. Retry speech generation.");
     const worker = this.discovery.workers.find((worker) => worker.id === job.workerId) || this.discovery.only(job.requests) || this.discovery.workers[0];
@@ -455,8 +459,12 @@ export class PreparationService {
       } catch { /* not cached */ }
       // Cache hits must never wait behind slow inference for another voice.
       // Only misses take one of the machine's slots, one passage per job at a time.
+      const checkReservation = () => {
+        if (![...consumers].some((isAllowed) => isAllowed())) throw new HttpError(410, "Passage unavailable: audio preparation is queued, cancelled or expired.");
+      };
+      checkReservation();
       const generate = async () => {
-        if (![...consumers].some((isAllowed) => isAllowed())) throw new HttpError(410, "Audio preparation was cancelled or expired.");
+        checkReservation();
         // A garbled take (see src/engine/voicing.ts) is asked for again; the best take is kept.
         let best: { body: Buffer; metadata: Omit<Audio, "body">; voiced?: number } | undefined;
         // Opus in WebM takes about 40% less space than MP3 for the same speech. The

@@ -325,6 +325,21 @@ export async function prepareAudio(requests: PreparationRequest[], start: number
   }
 }
 
+function findPreparedClip(key: string) {
+  // The same text can occur twice. Use the index the server actually has.
+  for (const job of shared) {
+    const index = job.available.find((i) => job.keys[i] === key);
+    if (index !== undefined) return { id: job.id, index };
+  }
+  const running = shared.find((job) => job.state === "running" && job.keys.includes(key)
+    && !(job.engine === "phonon" && job.queued));
+  // Newly submitted readings can precede a catalogue poll. A locally saved job
+  // already in the catalogue may be cancelled with only some of its clips ready.
+  const entry = running ?? saved().slice().reverse().find((job) =>
+    job.keys.includes(key) && !shared.some((known) => known.id === job.id));
+  return entry && { id: entry.id, index: entry.keys.indexOf(key) };
+}
+
 /** Fetch a server-rendered clip before attempting another generation. */
 export async function preparedAudio(key: string, signal?: AbortSignal): Promise<Response | null> {
   const pending = submitting.get(key);
@@ -338,13 +353,11 @@ export async function preparedAudio(key: string, signal?: AbortSignal): Promise<
     });
     signal?.throwIfAborted();
   }
-  const ready = shared.find((job) => job.available.some((index) => job.keys[index] === key));
-  const running = shared.find((job) => job.state === "running" && job.keys.includes(key));
-  const entry = ready || saved().slice().reverse().find((job) => job.keys.includes(key)) || running;
-  if (!entry) return null;
+  const clip = findPreparedClip(key);
+  if (!clip) return null;
   // The clip is read whole inside the time limit, so a connection that stalled while the
   // phone was asleep fails and is retried instead of holding the reading forever.
-  const response = await request(`${BASE}/${entry.id}/audio/${entry.keys.indexOf(key)}`, { signal, timeoutMs: CLIP_TIMEOUT_MS });
+  const response = await request(`${BASE}/${clip.id}/audio/${clip.index}`, { signal, timeoutMs: CLIP_TIMEOUT_MS });
   // The server cache may have expired. Ordinary generation remains available.
   if (response.status === 404 || response.status === 410) return null;
   if (!response.ok) {
