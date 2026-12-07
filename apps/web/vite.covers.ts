@@ -7,7 +7,7 @@ import { codexArtist, type drawWithCodex } from "./vite.covers.codex";
 import { LlmKeyStore } from "./vite.llm";
 import { sendJson } from "./vite.json";
 import type { LibraryChanges } from "./vite.library";
-import { ArtDirector, CoverFiles, CoverSettings, Covers, Documents, ImageModel, coverConfig, type CoverConfig } from "./vite.covers.service";
+import { ArtDirector, CoverBackup, CoverFiles, CoverSettings, Covers, Documents, ImageModel, coverConfig, type CoverConfig } from "./vite.covers.service";
 
 /** What the cover service is built on. Tests swap the outside world for stand-ins here. */
 export interface CoverParts {
@@ -27,8 +27,12 @@ export function coverLayer({ config, documents, fetch: fetchImpl = fetch, direct
     : config.artist === "codex" ? codexArtist(codex)
     : opencode ? ImageModel.layerSvg(opencode.keys, opencode.upstream, fetchImpl)
     : ImageModel.layerNone;
+  // Codex and the OpenAI image API fall back to Kimi. The OpenCode artist is already that subscription.
+  const backup = opencode && config.artist !== "opencode"
+    ? CoverBackup.layerKimi(opencode.keys, opencode.upstream, fetchImpl)
+    : CoverBackup.layerOff;
   return Covers.layer.pipe(
-    Layer.provide(Layer.mergeAll(CoverFiles.layer, artist, director, Documents.layerLibrary(documents))),
+    Layer.provide(Layer.mergeAll(CoverFiles.layer, artist, backup, director, Documents.layerLibrary(documents))),
     Layer.provide(Layer.succeed(CoverSettings, config)),
   );
 }

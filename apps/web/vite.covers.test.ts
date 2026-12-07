@@ -422,15 +422,52 @@ describe("drawn as SVG by a chat model", () => {
     draw.mockRejectedValueOnce(new ImageError({ message: "Sign in to Codex.", retryable: false, hold: "key" }));
     const upstream = vi.fn<typeof fetch>();
     const config = coverConfig({}, directory);
-    const runtime = start([doc("a", "One paragraph only.")], upstream, { ...config, holdMs: { ...config.holdMs, key: 350 } }, undefined, opencode(), draw);
+    const runtime = start([doc("a", "One paragraph only.")], upstream, { ...config, holdMs: { ...config.holdMs, key: 350 } }, undefined, opencode(""), draw);
     await ensure(runtime, "a");
     await vi.waitFor(async () => expect((await covers(runtime, "a")).held).toBe("key"));
     const [done] = (await settled(runtime, "a")).covers;
     expect(done.url).toMatch(/\.svg$/);
     expect(draw).toHaveBeenCalledWith("gpt-6.2-sol", expect.stringContaining("One paragraph only."), expect.any(AbortSignal));
+    // No summaries key, so a missing Codex login is not handed to Kimi.
     expect(upstream).not.toHaveBeenCalled();
     const bytes = await runtime.runPromise(Covers.use((service) => service.image(done.url!.split("/").at(-1)!)));
     expect(Option.getOrThrow(bytes).toString("utf8")).not.toContain("script");
+  });
+
+  it("draws with Kimi K3.1 Pro on high when Codex or OpenAI cannot", async () => {
+    const draw = vi.fn(async () => { throw new ImageError({ message: "The ChatGPT usage limit was reached. Covers will resume when it resets.", retryable: false, hold: "busy" }); });
+    const upstream = vi.fn<typeof fetch>(async (input) => String(input).includes("chat/completions") ? chat(drawing) : Response.json({ error: { code: "insufficient_quota" } }, { status: 429 }));
+    const codexSettings = { ...coverConfig({}, directory), retryDelayMs: 1 };
+    const untilReady = async (runtime: CoverRuntime, docId: string) => {
+      await vi.waitFor(async () => {
+        const found = await covers(runtime, docId);
+        if (found.covers.some((cover) => cover.status === "queued" || cover.status === "generating")) throw new Error("still drawing");
+      });
+      return covers(runtime, docId);
+    };
+    const codexRun = start([doc("codex", "One paragraph only.")], upstream, codexSettings, undefined, opencode(), draw);
+    await ensure(codexRun, "codex");
+    const [fromCodex] = (await untilReady(codexRun, "codex")).covers;
+    expect(fromCodex).toMatchObject({ status: "ready" });
+    expect(fromCodex.url).toMatch(/\.svg$/);
+    expect(draw).toHaveBeenCalledTimes(1);
+    const codexBody = JSON.parse((upstream.mock.calls[0][1] as RequestInit).body as string);
+    expect(codexBody).toMatchObject({ model: "kimi-k3.1-pro", reasoning_effort: "high" });
+    const [sheetName] = (await readdir(join(directory, "assets"))).filter((name) => name.endsWith(".json"));
+    expect(JSON.parse(await readFile(join(directory, "assets", sheetName), "utf8")).model).toBe("kimi-k3.1-pro");
+
+    const openaiUpstream = vi.fn<typeof fetch>(async (input) => String(input).includes("chat/completions") ? chat(drawing) : Response.json({ error: { code: "insufficient_quota" } }, { status: 429 }));
+    const openaiDir = await mkdtemp(join(directory, "openai-"));
+    const openaiRun = start([doc("openai", "One paragraph only.")], openaiUpstream, { directory: openaiDir, retryDelayMs: 1 }, undefined, opencode());
+    await ensure(openaiRun, "openai");
+    const [fromOpenAi] = (await untilReady(openaiRun, "openai")).covers;
+    expect(fromOpenAi.url).toMatch(/\.svg$/);
+    expect(openaiUpstream.mock.calls.map((call) => String(call[0]))).toEqual([
+      "https://api.openai.com/v1/images/generations",
+      "https://opencode.test/zen/go/v1/chat/completions",
+    ]);
+    const openaiBody = JSON.parse((openaiUpstream.mock.calls[1][1] as RequestInit).body as string);
+    expect(openaiBody).toMatchObject({ model: "kimi-k3.1-pro", reasoning_effort: "high" });
   });
 
   it("asks the chat model for a drawing, keeps only its lines, and serves it so it can run nothing", async () => {

@@ -105,7 +105,10 @@ recently, then reading order. For one cover it:
    mean fewer directions; those covers are drawn from their text alone.
 3. Counts the request against the day's limit, then asks `ImageModel` for the art. A 429 or
    5xx was not billed and is retried twice with backoff. A dropped connection, a timeout or
-   an invalid picture is not retried: it may have been billed.
+   an invalid picture is not retried: it may have been billed. When Codex or OpenAI's image
+   API turns the cover away (no login, no credits, or a usage limit), and Settings has a
+   summaries key, that cover is drawn instead by Kimi K3.1 Pro on OpenCode Go at high
+   reasoning effort. The sheet names Kimi. With no summaries key, the queue still waits.
 4. Saves the art, then a **sheet** beside it (prompt, model, settings, direction), then
    marks every cover waiting on that asset ready, in every document.
 
@@ -189,7 +192,7 @@ the root `.env` through Terraform into `readaloud-config`.
 | `COVERS` | on | `off` makes none and answers 503 |
 | `COVER_DAILY_LIMIT` | `200` | New section art in any 24 hours |
 | `COVER_ARTICLE_DAILY_LIMIT` | `20` | New article covers in any 24 hours, counted apart from sections |
-| `COVER_ARTIST` | `codex` | `codex` draws SVG through the Codex CLI signed in with ChatGPT. `opencode`: a chat model on `LLM_URL` draws SVG with the summaries key. `openai`: OpenAI's image model with `OPENAI_API_KEY` |
+| `COVER_ARTIST` | `codex` | `codex` draws SVG through the Codex CLI signed in with ChatGPT. `opencode`: a chat model on `LLM_URL` draws SVG with the summaries key. `openai`: OpenAI's image model with `OPENAI_API_KEY`. When `codex` or `openai` is turned away, Kimi K3.1 Pro (`kimi-k3.1-pro`, reasoning effort `high`) draws that cover on `LLM_URL` with the summaries key |
 | `COVER_SVG_MODEL` | `gpt-6.2-sol` for Codex, `gpt-6-luna` for OpenCode | Override the SVG model. A pre-existing Go model override without an explicit artist continues to use `LLM_URL`. |
 | `COVER_IMAGE_MODEL` | `gpt-image-2` | The `openai` artist's model; it and the three below apply to it alone |
 | `COVER_IMAGE_QUALITY` | `low` | |
