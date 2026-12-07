@@ -391,9 +391,8 @@ export class PlaybackEngine {
   }
 
   /**
-   * Render every passage into the cache, from the current one to the end and then
-   * from the start, so a slow engine never stalls playback. Safe alongside playback:
-   * the server job owns generation and the browser hydrates completed clips.
+   * Submit the full reading to the configured preparation server. Standalone engines
+   * without a preparation service can warm their in-memory playback buffer.
    */
   async prepare(onProgress?: PrepareProgress, signal?: AbortSignal): Promise<void> {
     const doc = this.doc;
@@ -401,7 +400,7 @@ export class PlaybackEngine {
     const n = this.passageList.length;
     const start = this.passageOf[this.index] ?? 0;
     if (this.opts.prepareAudio) {
-      await this.opts.prepareAudio(this.passageList.map((_, i) => this.requestFor(i)), start, onProgress, signal);
+      return this.opts.prepareAudio(this.passageList.map((_, i) => this.requestFor(i)), start, onProgress, signal);
     }
     for (let k = 0; k < n; k++) {
       if (signal?.aborted || this.doc !== doc) return;

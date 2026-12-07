@@ -77,7 +77,8 @@ export function LibraryPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const stopSelecting = useCallback(() => { setSelecting(false); setSelected(new Set()); }, []);
   const [prepareIds, setPrepareIds] = useState<string[] | null>(null);
-  const closePrepare = useCallback(() => setPrepareIds(null), []);
+  const [deviceVoice, setDeviceVoice] = useState<string>();
+  const closePrepare = useCallback(() => { setPrepareIds(null); setDeviceVoice(undefined); }, []);
   const [details, setDetails] = useState<Reading | null>(null);
   const [exporting, setExporting] = useState<{ title: string; author?: string; album?: string; documents: DocRecord[] } | null>(null);
   const closeExport = useCallback(() => setExporting(null), []);
@@ -438,11 +439,11 @@ export function LibraryPage() {
         )}
       </div>
       {detailsItem && details && !prepareIds && !exporting && (
-        <PreparationDetails it={detailsItem} reading={details} defaultVoice={defaultVoice} onClose={closeDetails} onChooseVoices={() => { setDetails(null); setPrepareIds([details.docId]); }}
+        <PreparationDetails it={detailsItem} reading={details} defaultVoice={defaultVoice} onClose={closeDetails} onChooseVoices={(voice) => { setDeviceVoice(voice); setDetails(null); setPrepareIds([details.docId]); }}
           onSaveAudio={() => { setDetails(null); setExporting({ title: catalogue(detailsItem.rec).title, author: catalogue(detailsItem.rec).author, documents: [detailsItem.rec] }); }} />
       )}
       {exporting && <ExportAudioDialog {...exporting} onClose={closeExport} />}
-      {prepareIds && <PrepareDialog documents={items.filter((it) => prepareIds.includes(it.rec.id))} onClose={closePrepare} onQueued={stopSelecting} />}
+      {prepareIds && <PrepareDialog deviceVoice={deviceVoice} documents={items.filter((it) => prepareIds.includes(it.rec.id))} onClose={closePrepare} onQueued={stopSelecting} />}
     </section>
     {/* Floats over the list's bottom corner, clear of the player when one is open. */}
     {farDown && (

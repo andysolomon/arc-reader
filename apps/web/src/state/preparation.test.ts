@@ -71,7 +71,8 @@ describe("Library preparation queue", () => {
     await settled();
     expect(usePreparation.getState().jobs[0].status).toBe("ready");
     expect(vi.mocked(prepareInBackground).mock.calls[0][0].map((r) => r.text)).toEqual(["Before.", explanation, "After."]);
-    expect(vi.mocked(synthesize).mock.calls.map(([r]) => r.text)).toEqual(["Before.", explanation, "After."]);
+    expect(synthesize).not.toHaveBeenCalled();
+    expect(savePreparedBatch).not.toHaveBeenCalled();
   });
 
   it("prepares image descriptions instead of visual metadata", async () => {
@@ -83,7 +84,8 @@ describe("Library preparation queue", () => {
     await settled();
     expect(usePreparation.getState().jobs[0].status).toBe("ready");
     expect(vi.mocked(prepareInBackground).mock.calls[0][0].map((r) => r.text)).toEqual(["Before.", explanation, "After."]);
-    expect(vi.mocked(synthesize).mock.calls.map(([r]) => r.text)).toEqual(["Before.", explanation, "After."]);
+    expect(synthesize).not.toHaveBeenCalled();
+    expect(savePreparedBatch).not.toHaveBeenCalled();
   });
 
   it("restores interrupted and queued readings automatically, keeping finished jobs and saved progress", async () => {
@@ -99,9 +101,7 @@ describe("Library preparation queue", () => {
     expect(usePreparation.getState().jobs.map((j) => [j.docId, j.status, j.done])).toEqual([
       ["a", "ready", 2], ["b", "ready", 2], ["ready", "ready", 1], ["cancelled", "cancelled", 1], ["error", "error", 1],
     ]);
-    // Both restored readings are saved whole, with the model and word timings they were queued with.
-    expect(await saved()).toEqual(savedOf(["a", "b"]));
-    expect((await audioCache.get(keyOf("First a.")))?.words).toBeDefined();
+    expect(await saved()).toEqual([]);
     const persisted = JSON.parse(localStorage.getItem("readaloud:preparation-queue")!).state.jobs;
     expect(persisted[0]).toMatchObject({ status: "ready", done: 2 });
     expect(persisted[0].message).toBeUndefined();
@@ -133,7 +133,7 @@ describe("Library preparation queue", () => {
       generated.push(req.text);
       return generate(req);
     });
-    usePreparation.getState().enqueue([record("a")], [bella]);
+    usePreparation.getState().enqueue([record("a")], [bella], "device");
     // The server has made it, so the reading stays saving while only the download is retried.
     await vi.waitFor(() => expect(usePreparation.getState().jobs[0]).toMatchObject({ status: "saving", done: 1, message: "Waiting to save on this device" }));
     await settled();
@@ -161,7 +161,7 @@ describe("Library preparation queue", () => {
       await audioCache.putMany(records);
       return { count: records.length, saved: new Set(records.map(r => r.key)) };
     });
-    usePreparation.getState().enqueue([rec], [bella]);
+    usePreparation.getState().enqueue([rec], [bella], "device");
     await settled();
     expect(attempted.map(indices => indices[0])).toEqual([0, 20, 20, 40, 60]);
     expect(attempted[0]).toHaveLength(32);
@@ -175,7 +175,7 @@ describe("Library preparation queue", () => {
     for (const text of ["First a.", "Second a."]) {
       await audioCache.put({ key: keyOf(text), blob: new Blob(["audio"]), mime: "audio/mpeg", duration: 1, createdAt: 0 });
     }
-    usePreparation.getState().enqueue([record("a")], [bella]);
+    usePreparation.getState().enqueue([record("a")], [bella], "device");
     await settled();
     expect(usePreparation.getState().jobs[0]).toMatchObject({ status: "ready", done: 2, total: 2 });
     expect(synthesize).not.toHaveBeenCalled();
@@ -183,7 +183,7 @@ describe("Library preparation queue", () => {
 
   it("goes back to saving after a reload, only for the passages not saved yet", async () => {
     await audioCache.put({ key: cacheKey({ text: "First a.", voice: bella.id, engine: bella.engine, openaiModel: "tts-1" }), blob: new Blob(["audio"]), mime: "audio/mpeg", duration: 1, createdAt: 0 });
-    const saving: PreparationJob = { id: "a", docId: "a", title: "a", voice: bella, openaiModel: "tts-1", wordTimings: true, status: "saving", done: 2, total: 2, step: { done: 1, total: 2 }, serverId: "s1" };
+    const saving: PreparationJob = { saveToDevice: true, id: "a", docId: "a", title: "a", voice: bella, openaiModel: "tts-1", wordTimings: true, status: "saving", done: 2, total: 2, step: { done: 1, total: 2 }, serverId: "s1" };
     localStorage.setItem("readaloud:preparation-queue", JSON.stringify({ state: { jobs: [saving] }, version: 0 }));
     await usePreparation.persist.rehydrate();
     expect(usePreparation.getState().jobs[0]).toMatchObject({ status: "saving", message: "Waiting to save on this device" });
@@ -193,7 +193,7 @@ describe("Library preparation queue", () => {
     expect(vi.mocked(synthesize).mock.calls.map(([r]) => r.text)).toEqual(["Second a."]);
   });
 
-  it("reconnects an older saving entry without a server ID before downloading its missing passages", async () => {
+  it("does not resume an automatic device download left over from an older version", async () => {
     const kept = keyOf("First a.");
     await audioCache.put({ key: kept, blob: new Blob(["already here"]), duration: 1, mime: "audio/mpeg", createdAt: 0 });
     const job: PreparationJob = { id: "legacy", docId: "a", title: "a", voice: bella, openaiModel: "tts-1", wordTimings: false, status: "saving", done: 2, total: 2 };
@@ -203,15 +203,16 @@ describe("Library preparation queue", () => {
     localStorage.setItem("readaloud:preparation-queue", JSON.stringify({ state: { jobs: [job] }, version: 0 }));
     await usePreparation.persist.rehydrate();
     await settled();
-    expect(prepareInBackground).toHaveBeenCalledTimes(1);
-    expect(savePreparedBatch).toHaveBeenCalledWith("replacement", [expect.objectContaining({ index: 1 })], expect.anything());
-    expect(usePreparation.getState().jobs[0]).toMatchObject({ status: "ready", serverId: "replacement" });
+    expect(prepareInBackground).not.toHaveBeenCalled();
+    expect(savePreparedBatch).not.toHaveBeenCalled();
+    expect(synthesize).not.toHaveBeenCalled();
+    expect(await saved()).toEqual([kept]);
     expect((await audioCache.get(kept))?.createdAt).toBe(0);
   });
 
   it("cancels a reading waiting to retry its save and advances the queue", async () => {
     vi.mocked(synthesize).mockRejectedValueOnce(new TypeError("Server restarted"));
-    usePreparation.getState().enqueue([record("a"), record("b")], [bella]);
+    usePreparation.getState().enqueue([record("a"), record("b")], [bella], "device");
     await vi.waitFor(() => {
       expect(vi.mocked(synthesize).mock.calls.some(([req]) => req.docId === "a")).toBe(true);
       expect(usePreparation.getState().jobs[0]).toMatchObject({ status: "saving", message: "Waiting to save on this device" });
@@ -244,7 +245,7 @@ describe("Library preparation queue", () => {
   it("counts passages saved on this device after the server makes them, and drops the count when the step ends", async () => {
     const steps: unknown[] = [];
     const stop = usePreparation.subscribe((state) => { const job = state.jobs[0]; if (job?.status === "saving") steps.push(job.step); });
-    usePreparation.getState().enqueue([record("a")], [bella]);
+    usePreparation.getState().enqueue([record("a")], [bella], "device");
     await settled();
     stop();
     // It waits for a place to save before it counts anything.
@@ -267,7 +268,7 @@ describe("Library preparation queue", () => {
         resolve({ source: "api", audio, duration: 1 });
       });
     }));
-    usePreparation.getState().enqueue(records, [bella]);
+    usePreparation.getState().enqueue(records, [bella], "device");
     await vi.waitFor(() => expect(pending).toHaveLength(PREPARATION_QUEUE_LIMIT));
     // The server makes every reading it has; their saves stall, as on a phone that went to sleep.
     pending.forEach((job) => job.release());
@@ -334,7 +335,7 @@ describe("Library preparation queue", () => {
       await audioCache.put({ key: cacheKey(req), blob: audio, mime: "audio/mpeg", duration: 1, createdAt: 0 });
       return { source: "api", audio, duration: 1 };
     });
-    usePreparation.getState().enqueue(["a", "b", "c", "d", "e"].map(record), [OPENAI_VOICES[0]]);
+    usePreparation.getState().enqueue(["a", "b", "c", "d", "e"].map(record), [OPENAI_VOICES[0]], "device");
     await vi.waitFor(() => expect(started).toEqual(["a", "b", "c"]));
     const last = usePreparation.getState().jobs[4];
     await usePreparation.getState().prioritize(last.id);
@@ -347,9 +348,9 @@ describe("Library preparation queue", () => {
 
   it("prepares cloud voices even when all VoiceStudio slots are occupied", async () => {
     const pending = holdBackgroundJobs();
-    usePreparation.getState().enqueue([record("a"), record("b")], [bella, jasper]);
+    usePreparation.getState().enqueue([record("a"), record("b")], [bella, jasper], "device");
     await vi.waitFor(() => expect(pending).toHaveLength(4));
-    usePreparation.getState().enqueue([record("a")], [OPENAI_VOICES[0], FISH_PRESET_VOICES[0]]);
+    usePreparation.getState().enqueue([record("a")], [OPENAI_VOICES[0], FISH_PRESET_VOICES[0]], "device");
     await vi.waitFor(() => expect(usePreparation.getState().jobs.slice(4).map((job) => job.status)).toEqual(["ready", "ready"]));
     expect(pending).toHaveLength(4);
     usePreparation.getState().cancelAll();
@@ -363,12 +364,13 @@ describe("Library preparation queue", () => {
     expect(usePreparation.getState().jobs.map((job) => [job.docId, job.voice.id, job.status, job.done, job.total])).toEqual([
       ["a", bella.id, "ready", 2, 2], ["a", jasper.id, "ready", 2, 2], ["b", bella.id, "ready", 2, 2], ["b", jasper.id, "ready", 2, 2],
     ]);
-    expect(await saved()).toEqual(savedOf(["a", "b"], [bella, jasper]));
+    expect(await saved()).toEqual([]);
+    expect(prepareInBackground).toHaveBeenCalledTimes(4);
     expect((await docs.get("a"))?.voice).toBeNull();
   });
 
   it("reports a failed reading and continues preparing the next one", async () => {
-    vi.mocked(synthesize).mockRejectedValueOnce(new Error("Server refused"));
+    vi.mocked(prepareInBackground).mockRejectedValueOnce(new Error("Server refused"));
     usePreparation.getState().enqueue([record("a"), record("b")], [bella]);
     await settled();
     expect(usePreparation.getState().jobs.map((j) => [j.status, j.message])).toEqual([["error", "Server refused"], ["ready", undefined]]);
@@ -376,7 +378,7 @@ describe("Library preparation queue", () => {
 
   it("does not claim success when audio could not be saved", async () => {
     vi.mocked(synthesize).mockResolvedValue({ source: "api", audio: new Blob(["audio"]), duration: 1 });
-    usePreparation.getState().enqueue([record("a")], [bella]);
+    usePreparation.getState().enqueue([record("a")], [bella], "device");
     await settled();
     expect(usePreparation.getState().jobs[0]).toMatchObject({ status: "error", done: 0, message: expect.stringContaining("storage") });
   });
@@ -414,7 +416,7 @@ describe("Library preparation queue", () => {
 
   it("saves a Patois adaptation without changing a document's selected voice", async () => {
     vi.mocked(preparePatois).mockImplementationOnce(async (rec) => ({ ...rec, patois: { sourceText: rec.text, text: "Wah gwaan.", version: 1 } }));
-    usePreparation.getState().enqueue([record("a")], [FISH_PRESET_VOICES.find((v) => v.id === JAMAICAN_PATOIS_VOICE_ID)!]);
+    usePreparation.getState().enqueue([record("a")], [FISH_PRESET_VOICES.find((v) => v.id === JAMAICAN_PATOIS_VOICE_ID)!], "device");
     await settled();
     expect(await docs.get("a")).toMatchObject({ voice: null, patois: { text: "Wah gwaan." } });
     expect(synthesize).toHaveBeenCalledWith(expect.objectContaining({ text: "Wah gwaan.", voice: JAMAICAN_PATOIS_VOICE_ID }));

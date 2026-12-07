@@ -14,6 +14,8 @@ export interface PreparedVoice {
   fraction: number;
   /** 0..1 of it saved on this device itself, when the library measured that */
   stored?: number;
+  /** Fraction of the full reading available from the preparation server. */
+  server?: number;
 }
 
 interface Reading {
@@ -68,7 +70,7 @@ export function sharedPassages(plans: ReadingPlan[]): Set<string> {
  * Passages other documents share are left out, so audio saved for a sibling
  * chapter's boilerplate doesn't make this one look partly prepared.
  */
-export function preparedVoices(rec: DocRecord, voices: Voice[], keys: Set<string>, openaiModel: string, shared: Set<string> = new Set(), plan = planReading(rec), device?: Set<string>): PreparedVoice[] {
+export function preparedVoices(rec: DocRecord, voices: Voice[], keys: Set<string>, openaiModel: string, shared: Set<string> = new Set(), plan = planReading(rec), device?: Set<string>, server?: Set<string>): PreparedVoice[] {
   return voices.flatMap((voice) => {
     if (voice.engine === LOCAL_ENGINE) return [];
     const patois = voice.id === JAMAICAN_PATOIS_VOICE_ID;
@@ -79,20 +81,31 @@ export function preparedVoices(rec: DocRecord, voices: Voice[], keys: Set<string
     const own = passages.flatMap((passage, i) => shared.has(passage.text) ? [] : [i]);
     // A document made only of shared passages (a duplicate import) is measured by all of them.
     const counted = own.length ? own : passages.map((_, i) => i);
-    let total = 0, ready = 0, here = 0;
+    let total = 0, ready = 0;
     for (const i of counted) {
       const passage = passages[i];
       const cached = keys.has(prefix + passageHashes[i]);
-      const onDevice = !!device?.has(prefix + passageHashes[i]);
       for (let s = passage.start; s < Math.min(passage.end, sentences.length); s++) {
         const weight = sentences[s].words.length;
         total += weight;
         if (cached || keys.has(prefix + sentenceHashes[s])) ready += weight;
-        if (onDevice || device?.has(prefix + sentenceHashes[s])) here += weight;
       }
     }
     if (!ready || !total) return [];
-    return [{ voiceId: voice.id, name: voice.name, engine: voice.engine, fraction: ready / total, ...(device ? { stored: here / total } : {}) }];
+    const coverage = (available: Set<string>) => {
+      let words = 0, present = 0;
+      for (const i of counted) {
+        const passage = passages[i];
+        const whole = available.has(prefix + passageHashes[i]);
+        for (let s = passage.start; s < Math.min(passage.end, sentences.length); s++) {
+          const weight = sentences[s].words.length;
+          words += weight;
+          if (whole || available.has(prefix + sentenceHashes[s])) present += weight;
+        }
+      }
+      return words ? present / words : 0;
+    };
+    return [{ voiceId: voice.id, name: voice.name, engine: voice.engine, fraction: ready / total, ...(device ? { stored: coverage(device) } : {}), ...(server ? { server: coverage(server) } : {}) }];
   });
 }
 

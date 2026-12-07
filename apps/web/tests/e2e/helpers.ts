@@ -40,6 +40,25 @@ export async function prepareFromPlayer(page: Page) {
   await page.getByRole("menuitem", { name: "Prepare audio", exact: true }).click();
 }
 
+/** Copy the open reading onto this device. Preparing it only stores the audio on the server. Passages already heard can already be here. */
+export async function saveOpenReadingOnDevice(page: Page) {
+  const reader = page.url();
+  await page.goto("/library");
+  await page.getByRole("group", { name: "Prepared audio" }).getByRole("button").first().click();
+  const details = page.getByRole("dialog", { name: "Audio preparation" });
+  await saveDetailsOnDevice(details);
+  await details.getByRole("button", { name: "Close" }).click();
+  if (reader.includes("/read/")) await page.goto(reader);
+}
+
+/** The preparation dialog saves the reading here when it is not already stored. */
+export async function saveDetailsOnDevice(details: ReturnType<Page["getByRole"]>) {
+  const save = details.getByRole("button", { name: "Save to this device" });
+  await expect(details.getByText(/\d+% saved/).or(save)).toBeVisible();
+  if (await save.isVisible()) await save.click();
+  await expect(details.getByText("100% saved")).toBeVisible({ timeout: 20_000 });
+}
+
 /** The Library keeps its sort order and its list or cards view behind one icon. */
 export async function libraryOption(page: Page, name: "Newest first" | "Shortest first" | "Longest first" | "List" | "Cards") {
   await page.getByRole("button", { name: "Sort and view", exact: true }).click();

@@ -131,7 +131,7 @@ describe("the audio cache", () => {
 
   it("saves a new clip and plays it back later without asking the server again", async () => {
     server = serve(replies(speech(voice(1))));
-    const first = await synthesize(req);
+    const first = await synthesize({ ...req, requireSaved: true });
     expect(first.source).toBe("api");
     expect(await saved(req)).toMatchObject({ mime: "audio/wav", duration: 1 });
     const again = await synthesize(req);
@@ -151,12 +151,12 @@ describe("the audio cache", () => {
   it("keeps OpenAI clips under the steady model they were saved with, and generates again for tts-1", async () => {
     const nova = { text: "t", voice: "nova", engine: "openai" };
     server = serve(replies(mp3(), mp3(), mp3()));
-    await synthesize(nova);
+    await synthesize({ ...nova, requireSaved: true });
     expect((await synthesize({ ...nova, openaiModel: "gpt-4o-mini-tts" })).source).toBe("cache");
     expect((await synthesize({ ...nova, openaiModel: "tts-1" })).source).toBe("api");
     // Accent voices always use the steady model, whatever is chosen.
     const accent = { ...nova, voice: "coral~georgia" };
-    await synthesize(accent);
+    await synthesize({ ...accent, requireSaved: true });
     expect((await synthesize({ ...accent, openaiModel: "tts-1" })).source).toBe("cache");
     expect(server.generated().map((s) => bodyOf(s).model)).toEqual(["gpt-4o-mini-tts", "tts-1", "gpt-4o-mini-tts"]);
   });
@@ -164,7 +164,7 @@ describe("the audio cache", () => {
   it("stops replaying a re-recorded clone's old clips, and replays them again if the re-recording is undone", async () => {
     const clone = { text: "t", voice: "ab12cd34", engine: "omnivoice" };
     server = serve(replies(speech(), speech()));
-    await synthesize(clone);
+    await synthesize({ ...clone, requireSaved: true });
     setVoiceRevision("ab12cd34", "9f8e7d6c");
     expect((await synthesize(clone)).source).toBe("api");
     // The library finds saved voices by reading them back out of the cache's keys.
@@ -318,7 +318,7 @@ describe("what the usage page bills", () => {
     expect(await audioCache.keys()).toEqual([key]);
   });
 
-  it("plays audio the web server prepared without generating or billing it again, and keeps it", async () => {
+  it("plays audio the web server prepared without generating, billing or saving it on this device", async () => {
     const local = { text: "Prepared passage.", voice: "v", engine: "kittentts" };
     await preparedOnServer([local], () => speech(voice(3)));
     const chunk = await synthesize(local);
@@ -326,7 +326,7 @@ describe("what the usage page bills", () => {
     expect(chunk.duration).toBeCloseTo(3);
     expect(server.generated()).toEqual([]);
     expect(usage()).toEqual([]);
-    expect((await saved(local))?.duration).toBeCloseTo(3);
+    expect(await saved(local)).toBeUndefined();
   });
 
   it("generates its own MP3 on a device that can't play the server's WebM", async () => {
@@ -338,7 +338,7 @@ describe("what the usage page bills", () => {
 
   it("does not bill cache playback, the browser voice, refused requests or cancellations", async () => {
     server = serve(replies(mp3(), new Response("", { status: 401 })));
-    await synthesize(req);
+    await synthesize({ ...req, requireSaved: true });
     const billed = usage();
     expect(billed).toEqual([expect.objectContaining({ requests: 1 })]);
     expect((await synthesize(req)).source).toBe("cache");
@@ -382,7 +382,7 @@ describe("passages", () => {
     const parts = [["One", "two."], ["Three", "four", "five", "six."]];
     const passage = { text: "One two. Three four five six.", voice: "v", engine: "kittentts", parts };
     server = serve(() => undecodable());
-    const c = await synthesize({ ...passage, words: parts.flat() });
+    const c = await synthesize({ ...passage, words: parts.flat(), requireSaved: true });
     // Undecodable audio: sentence starts follow each sentence's share of the words.
     expect(c.starts).toEqual([0, expect.closeTo(c.duration * (2 / 6))]);
     expect((await saved(passage))?.starts).toEqual(c.starts);

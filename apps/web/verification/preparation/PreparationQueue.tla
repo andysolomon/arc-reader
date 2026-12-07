@@ -3,8 +3,10 @@
 (* This device's queue of readings that the web server prepares            *)
 (* (VoiceStudio and Phonon voices), as apps/web/src/state/preparation.ts   *)
 (* runs it: drain() hands out the PREPARATION_QUEUE_LIMIT places, run()    *)
-(* sends a reading to the server and then saves its passages here, and a   *)
-(* reload keeps only what zustand persisted and what audioCache holds.     *)
+(* sends a reading to the server, and a reload keeps only what zustand     *)
+(* persisted and what audioCache holds. SaveToDevice is an explicit copy   *)
+(* onto this device. Without it, the server's answer finishes the reading  *)
+(* and no clip is stored here (run(), the saveToDevice return).            *)
 (* Line numbers are for apps/web/src/state/preparation.ts unless named.    *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
@@ -16,6 +18,7 @@ CONSTANTS
     SaveConcurrency,  \* SAVE_CONCURRENCY (2 in the code)
     MaxReloads,       \* page reloads in one behavior
     UnloadFailsClips, \* a reload fails the clip downloads in flight, and the old page persists what run() does about it
+    SaveToDevice,          \* explicit offline copy. FALSE prepares on the server and stores nothing here
     \* Each switch below puts one fixed bug back when TRUE. All are FALSE for the current code.
     SavingHoldsSlot,       \* 179a031^ :209 drain counted every active entry, so a saving reading kept its place
     ClipWaitsForever,      \* 179a031^ engine/preparation.ts:333 the clip fetch in preparedAudio had no time limit
@@ -80,7 +83,7 @@ EndRun(j, st) ==
     /\ todo' = [todo EXCEPT ![j] = {}]
     /\ restored' = [restored EXCEPT ![j] = FALSE]
 
-\* :327-331 the server has made it: the reading gives up its place, drain() runs, the row says saving.
+\* The server has made a device save: the reading gives up its place, drain() runs, the row says saving.
 ToSaving(j) ==
     Settle([status EXCEPT ![j] = "saving"], [active EXCEPT ![j] = "saving"], [pc EXCEPT ![j] = "turn"])
 
@@ -101,39 +104,47 @@ Init ==
         /\ restored = [j \in Jobs |-> FALSE]
 
 (***************************************************************************)
-(* run() reads audioCache (:296-299), then finishes at once (:301-304),    *)
-(* goes straight to saving when it was restored as "saving" (:307), or     *)
-(* sends the reading to the server (:309). A reading the server already    *)
+(* run() reads audioCache only for a device save, then finishes at once    *)
+(* when every passage is already here, goes straight to saving when it was *)
+(* restored as "saving", or sends the reading to the server. A server-only *)
+(* reading does not consult the device cache. A reading the server already *)
 (* made is reused when the last catalogue lists it with every passage      *)
-(* (engine/preparation.ts:199); otherwise the server, which keeps one job  *)
-(* per running reading only (vite.prepare.ts:279), queues it again.        *)
+(* (engine/preparation.ts submit()); otherwise the server, which keeps one *)
+(* job per running reading only (vite.prepare.ts), queues it again.        *)
 (***************************************************************************)
 CheckCache(j) ==
     /\ pc[j] = "start"
-    /\ LET missing == Passages \ stored[j]
-           walk == IF WalkSavedPassages THEN Passages ELSE missing
-       IN  \/ /\ walk = {}
-              /\ EndRun(j, "ready")
-              /\ UNCHANGED <<stored, server, savingNow, reloads, rewalked>>
-           \/ /\ walk # {}
-              /\ status[j] = "saving"
-              /\ todo' = [todo EXCEPT ![j] = walk]
-              /\ pc' = [pc EXCEPT ![j] = "turn"]
-              /\ UNCHANGED <<status, stored, server, active, savingNow, reloads, rewalked, restored>>
-           \/ /\ walk # {}
-              /\ status[j] # "saving"
-              /\ missing = {}
-              \* Only with WalkSavedPassages: prepareInBackground finds every passage cached and returns.
-              /\ todo' = [todo EXCEPT ![j] = walk]
-              /\ ToSaving(j)
-              /\ UNCHANGED <<stored, server, savingNow, reloads, rewalked, restored>>
-           \/ /\ missing # {}
-              /\ status[j] # "saving"
-              /\ todo' = [todo EXCEPT ![j] = walk]
-              /\ pc' = [pc EXCEPT ![j] = "sending"]
-              /\ \E s \in IF server[j] = "made" THEN {"made", "queued"} ELSE {"queued"} :
-                    server' = [server EXCEPT ![j] = s]
-              /\ UNCHANGED <<status, stored, active, savingNow, reloads, rewalked, restored>>
+    /\ \/ /\ ~SaveToDevice
+          /\ todo' = [todo EXCEPT ![j] = Passages]
+          /\ pc' = [pc EXCEPT ![j] = "sending"]
+          /\ \E s \in IF server[j] = "made" THEN {"made", "queued"} ELSE {"queued"} :
+                server' = [server EXCEPT ![j] = s]
+          /\ UNCHANGED <<status, stored, active, savingNow, reloads, rewalked, restored>>
+       \/ /\ SaveToDevice
+          /\ LET missing == Passages \ stored[j]
+                 walk == IF WalkSavedPassages THEN Passages ELSE missing
+             IN  \/ /\ walk = {}
+                    /\ EndRun(j, "ready")
+                    /\ UNCHANGED <<stored, server, savingNow, reloads, rewalked>>
+                 \/ /\ walk # {}
+                    /\ status[j] = "saving"
+                    /\ todo' = [todo EXCEPT ![j] = walk]
+                    /\ pc' = [pc EXCEPT ![j] = "turn"]
+                    /\ UNCHANGED <<status, stored, server, active, savingNow, reloads, rewalked, restored>>
+                 \/ /\ walk # {}
+                    /\ status[j] # "saving"
+                    /\ missing = {}
+                    \* Only with WalkSavedPassages: prepareInBackground finds every passage cached and returns.
+                    /\ todo' = [todo EXCEPT ![j] = walk]
+                    /\ ToSaving(j)
+                    /\ UNCHANGED <<stored, server, savingNow, reloads, rewalked, restored>>
+                 \/ /\ missing # {}
+                    /\ status[j] # "saving"
+                    /\ todo' = [todo EXCEPT ![j] = walk]
+                    /\ pc' = [pc EXCEPT ![j] = "sending"]
+                    /\ \E s \in IF server[j] = "made" THEN {"made", "queued"} ELSE {"queued"} :
+                          server' = [server EXCEPT ![j] = s]
+                    /\ UNCHANGED <<status, stored, active, savingNow, reloads, rewalked, restored>>
 
 \* The server's machine makes a reading it holds. It goes on with the page closed.
 ServerMakes(j) ==
@@ -141,12 +152,17 @@ ServerMakes(j) ==
     /\ server' = [server EXCEPT ![j] = "made"]
     /\ UNCHANGED <<status, stored, active, pc, todo, savingNow, reloads, rewalked, restored>>
 
-\* prepareInBackground's poll sees the reading done (engine/preparation.ts:307-311).
+\* prepareInBackground's poll sees the reading done. A device save then downloads it.
+\* A server-only reading is ready and leaves the device cache alone.
 ServerAnswers(j) ==
     /\ pc[j] = "sending"
     /\ server[j] = "made"
-    /\ ToSaving(j)
-    /\ UNCHANGED <<stored, server, todo, savingNow, reloads, rewalked, restored>>
+    /\ \/ /\ SaveToDevice
+          /\ ToSaving(j)
+          /\ UNCHANGED <<stored, server, todo, savingNow, reloads, rewalked, restored>>
+       \/ /\ ~SaveToDevice
+          /\ EndRun(j, "ready")
+          /\ UNCHANGED <<stored, server, savingNow, reloads, rewalked>>
 
 \* saveTurn (:246-263) gives the reading one of the SAVE_CONCURRENCY turns.
 TakeTurn(j) ==
@@ -259,4 +275,7 @@ NoRewalk == ~rewalked
 
 \* A reload does not send a reading the server already made back to the server.
 NoResendAfterReload == \A j \in Jobs : restored[j] => pc[j] # "sending"
+
+\* Preparing on the server does not copy clips into audioCache. Device saves still do.
+ServerOnlyStaysOffDevice == SaveToDevice \/ \A j \in Jobs : stored[j] = {}
 =============================================================================

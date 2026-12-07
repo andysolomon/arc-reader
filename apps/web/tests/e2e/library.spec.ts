@@ -95,9 +95,8 @@ test("prepares multiple documents in multiple voices, reuses saved audio, and sh
     await expect.poll(() => submissions).toBe(4);
     const queue = page.getByRole("region", { name: "Audio preparation queue" });
     await expect(queue).toContainText("0 active · 4 queued");
-    // Nothing is saved yet, so every reading estimates the space its audio will take.
-    await expect(queue).toContainText(/≈\d+ KB to save on this device/);
-    await expect(queue.getByRole("listitem").filter({ hasText: /≈\d+ KB to save on this device/ })).toHaveCount(4);
+    // Preparing keeps the audio on the server, so the queue does not reserve space on this device.
+    await expect(queue).not.toContainText("to save on this device");
   } finally { release(); }
   // Internal navigation keeps the preparation queue alive.
   await page.getByRole("link", { name: "Compose", exact: true }).click();
@@ -106,7 +105,7 @@ test("prepares multiple documents in multiple voices, reuses saved audio, and sh
   await expect(page.getByRole("region", { name: "Audio preparation queue" })).toBeHidden({ timeout: 20_000 });
   await expect(page.getByRole("img", { name: "Bella: 100% prepared", exact: true })).toHaveCount(2);
   await expect(page.getByRole("img", { name: "Jasper: 100% prepared", exact: true })).toHaveCount(2);
-  expect(requests).toBe(4);
+  expect(requests).toBe(0);
   await expect(page.getByRole("region", { name: "Player", exact: true })).toBeHidden();
 
   // Selecting ends with the page; while it is on, a press picks a document instead of opening it.
@@ -121,7 +120,7 @@ test("prepares multiple documents in multiple voices, reuses saved audio, and sh
   // Voices with complete audio are not preselected.
   await expect(dialog.getByRole("checkbox", { name: "Bella VoiceStudio" })).not.toBeChecked();
   await expect(dialog.getByRole("checkbox", { name: "Jasper VoiceStudio" })).not.toBeChecked();
-  await expect(dialog.getByRole("checkbox", { name: "Alloy ChatGPT" })).not.toBeChecked();
+  await expect(dialog.getByRole("checkbox", { name: "Alloy ChatGPT" })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Prepare 0 readings" })).toBeDisabled();
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 
@@ -133,7 +132,7 @@ test("prepares multiple documents in multiple voices, reuses saved audio, and sh
   await dialog.getByRole("button", { name: "Prepare 4 readings" }).click();
   await expect(page.getByRole("region", { name: "Audio preparation queue" }).getByRole("listitem")).toHaveCount(4);
   await expect(page.getByRole("region", { name: "Audio preparation queue" })).toBeHidden({ timeout: 15_000 });
-  expect(requests).toBe(4);
+  expect(requests).toBe(0);
 
   await page.reload();
   await expect(page.getByRole("img", { name: "Jasper: 100% prepared", exact: true })).toHaveCount(2);
@@ -144,7 +143,7 @@ test("prepares multiple documents in multiple voices, reuses saved audio, and sh
   expect(await library.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
-test("shows live server progress before audio is downloaded, then distinguishes saving from prepared audio", async ({ page }) => {
+test("shows live server progress, then marks the reading prepared without downloading it", async ({ page }) => {
   await seedLibrary(page, [null]);
   const status = { id: "", state: "running", done: 0, total: 2, queued: true, worker: undefined as string | undefined, waitingFor: undefined as string | undefined };
   let submissions = 0;
@@ -186,18 +185,11 @@ test("shows live server progress before audio is downloaded, then distinguishes 
     expect(submissions).toBe(1);
 
     Object.assign(status, { done: 2, state: "done" });
-    await expect(page.getByRole("img", { name: "Bella: 100% generated · 2/2 passages · Saving audio on this device", exact: true })).toBeVisible();
-    await expect(page.getByRole("img", { name: "Bella: 100% prepared", exact: true })).toHaveCount(0);
-    // A second ring measures what is stored on this device, apart from the full ring for what is made.
-    await expect(page.getByRole("img", { name: "Bella: 0% saved on this device", exact: true })).toBeVisible();
-    // The queue's ring for a reading being saved fills with what is stored here, not the audio the server made.
-    const queue = page.getByRole("region", { name: "Audio preparation queue" });
-    await expect(queue.getByRole("img", { name: /: 0% saved on this device$/ })).toBeVisible();
-    await expect(queue).toContainText("0% saved");
-    release();
     await expect(page.getByRole("img", { name: "Bella: 100% prepared", exact: true })).toBeVisible();
+    expect(downloads).toBe(0);
     await page.reload();
     await expect(page.getByRole("img", { name: "Bella: 100% prepared", exact: true })).toBeVisible();
+    expect(downloads).toBe(0);
   } finally { release(); }
 });
 
@@ -228,7 +220,9 @@ test("a reload while a clip downloads goes back to saving without sending the re
   try {
     await selectAll(page);
     await page.getByRole("button", { name: "Prepare selected" }).click();
-    await page.getByRole("dialog", { name: "Prepare audio", exact: true }).getByRole("button", { name: "Prepare 1 reading", exact: true }).click();
+    const prepare = page.getByRole("dialog", { name: "Prepare audio", exact: true });
+    await prepare.getByRole("radio", { name: "Save to this device" }).click();
+    await prepare.getByRole("button", { name: "Save 1 reading", exact: true }).click();
     Object.assign(status, { done: 2, state: "done" });
     await expect(page.getByRole("img", { name: "Bella: 0% saved on this device", exact: true })).toBeVisible();
     await expect.poll(() => downloads).toBeGreaterThan(0);
@@ -414,12 +408,13 @@ test("selects filtered documents and offers explicit paid voice preparation", as
   await page.getByRole("button", { name: "Prepare selected" }).click();
   const dialog = page.getByRole("dialog", { name: "Prepare audio", exact: true });
   await expect(dialog).toContainText("First document");
+  await dialog.getByRole("radio", { name: "Save to this device" }).click();
   await dialog.getByRole("checkbox", { name: "Bella VoiceStudio" }).uncheck();
   await dialog.getByRole("textbox", { name: "Search preparation voices" }).fill("Alloy");
   await dialog.getByRole("checkbox", { name: "Alloy ChatGPT" }).check();
   await expect(dialog).toContainText("bill uncached audio for the full document");
   await expect(dialog.getByLabel("Estimated cost")).toContainText(/Estimated cost ≈<?\$\d/);
-  await dialog.getByRole("button", { name: "Prepare 1 reading", exact: true }).click();
+  await dialog.getByRole("button", { name: "Save 1 reading", exact: true }).click();
   await expect(page.getByRole("img", { name: "Alloy: 100% prepared", exact: true })).toHaveCount(1);
   await page.getByRole("textbox", { name: "Search library" }).fill("");
   await expect(page.getByRole("img", { name: "Alloy: 100% prepared", exact: true })).toHaveCount(1);
