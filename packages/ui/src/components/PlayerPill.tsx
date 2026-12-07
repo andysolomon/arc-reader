@@ -1,5 +1,5 @@
 import { cn } from "../lib/cn";
-import { PlayerControls, type PlayerProps } from "./PlayerControls";
+import { PlayerCloseButton, PlayerControls, type PlayerProps } from "./PlayerControls";
 
 /** Floating listening dock with a quiet title row above the controls. */
 export function PlayerPill(p: PlayerProps) {
@@ -10,9 +10,11 @@ export function PlayerPill(p: PlayerProps) {
         aria-label="Player"
         className="pointer-events-auto w-full max-w-pillmax min-w-0 rounded-[24px] border border-line bg-bg2 p-3 shadow-overlay backdrop-blur-xl"
       >
-        {p.title && <div className="mb-2 flex min-w-0 items-center gap-3 border-b border-line px-3 pb-2.5 text-[11px] text-fg2">
-          <span className="min-w-0 flex-1 truncate text-fg">{p.title}</span>
-          <span className="shrink-0">{p.voice.name}</span>
+        {(p.title || p.onClose) && <div className="mb-2 flex min-w-0 items-center gap-2 border-b border-line pl-3 text-[11px] text-fg2">
+          {p.title && <span className="min-w-0 flex-1 truncate text-fg">{p.title}</span>}
+          {p.title && <span className="shrink-0">{p.voice.name}</span>}
+          {!p.title && <span className="flex-1" />}
+          {p.onClose && <PlayerCloseButton onClose={p.onClose} size={32} className="mr-1" />}
         </div>}
         <div className="flex min-w-0 items-center gap-1.5"><PlayerControls {...p} /></div>
       </div>

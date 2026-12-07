@@ -372,6 +372,8 @@ export const usePlayer = create<PlayerState & Actions>()((set, get) => {
       describing = null;
       get().cancelPreparation();
       get().cancelPrerender();
+      // Pause writes the place down before unload drops the document.
+      engine.pause();
       engine.unload();
       set({ doc: null, record: null, summary: false, focus: false, menuOpen: false, speechError: null });
     },

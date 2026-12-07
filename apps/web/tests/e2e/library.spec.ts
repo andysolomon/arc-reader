@@ -601,3 +601,31 @@ test("a long Library offers a way back to the top once a screen has scrolled awa
   await expect(toTop).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeFocused();
 });
+
+test("the reader can be closed, from the article or from the player left on the Library", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await seedLibrary(page, ["local"]);
+  const player = page.getByRole("region", { name: "Player" });
+  const close = player.getByRole("button", { name: "Close reader" });
+  const document = page.getByRole("button", { name: "First document", exact: true });
+
+  await document.click();
+  await expect(page).toHaveURL(/\/read\/First$/);
+  await expect(close).toBeVisible();
+  // Closing from the article leaves it and stops the reading. The document stays in the Library.
+  await close.click();
+  await expect(page).toHaveURL(/\/library$/);
+  await expect(player).toBeHidden();
+  await expect(document).toBeVisible();
+
+  // Back keeps the reading going, so the player is still there to dismiss.
+  await document.click();
+  await expect(page).toHaveURL(/\/read\/First$/);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page).toHaveURL(/\/library$/);
+  await expect(player).toBeVisible();
+  await close.click();
+  await expect(page).toHaveURL(/\/library$/);
+  await expect(player).toBeHidden();
+  await expect(document).toBeVisible();
+});
