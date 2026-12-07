@@ -34,6 +34,8 @@ export interface PreparationJob {
   worker?: string;
   /** Set when a queued reading can only run on one machine. */
   waitingFor?: string;
+  /** Set only when the reader explicitly requests an offline copy. */
+  saveToDevice?: boolean;
   serverId?: string;
   remote?: boolean;
   /** When it joined the queue. */
@@ -74,7 +76,7 @@ const clearsItself = (job: PreparationJob) => job.status === "ready" && !job.mes
 
 interface PreparationState {
   jobs: PreparationJob[];
-  enqueue: (documents: { id: string; title: string }[], voices: Voice[]) => number;
+  enqueue: (documents: { id: string; title: string }[], voices: Voice[], destination?: "server" | "device") => number;
   /** Prepare a waiting reading before the others. `now` also pauses the reading its machine is on. */
   prioritize: (id: string, now?: boolean) => Promise<void>;
   cancel: (id: string) => void;
@@ -124,17 +126,18 @@ export const usePreparation = create<PreparationState>()(persist((set, get) => (
     })().finally(() => { sharedRefresh = null; });
     return sharedRefresh;
   },
-  enqueue(documents, voices) {
+  enqueue(documents, voices, destination = "server") {
     const jobs: PreparationJob[] = [];
     const settings = useSettings.getState();
     for (const doc of documents) for (const voice of voices) {
       if (voice.engine === LOCAL_ENGINE || !baseFor(voice.engine)) continue;
+      if (destination === "server" && !preparesOnServer(voice.engine)) continue;
       if ([...get().jobs, ...jobs].some((job) => isPreparing(job) && job.docId === doc.id && job.voice.id === voice.id && job.voice.engine === voice.engine && job.openaiModel === settings.openaiModel)) continue;
-      jobs.push({ id: crypto.randomUUID(), docId: doc.id, title: doc.title, voice: { ...voice }, openaiModel: settings.openaiModel, wordTimings: settings.wordTimings, status: "queued", done: 0, total: 0, createdAt: Date.now() });
+      jobs.push({ saveToDevice: destination === "device", id: crypto.randomUUID(), docId: doc.id, title: doc.title, voice: { ...voice }, openaiModel: settings.openaiModel, wordTimings: settings.wordTimings, status: "queued", done: 0, total: 0, createdAt: Date.now() });
     }
     set({ jobs: [...get().jobs.filter((job) => isPreparing(job) || !jobs.some((next) => next.docId === job.docId && next.voice.id === job.voice.id)), ...jobs] });
     // Audio prepared for offline use should outlast a device that runs low on space.
-    if (jobs.length) void keepStorage();
+    if (jobs.length && destination === "device") void keepStorage();
     drain();
     return jobs.length;
   },
@@ -179,7 +182,8 @@ export const usePreparation = create<PreparationState>()(persist((set, get) => (
   partialize: ({ jobs, hiddenShared }) => ({ jobs: jobs.filter((job) => !job.remote), hiddenShared }),
   merge: (persisted, current) => {
     const { jobs = [], hiddenShared = [] } = (persisted ?? {}) as { jobs?: PreparationJob[]; hiddenShared?: string[] };
-    const restored = jobs.filter(job => !clearsItself(job)).map((job): PreparationJob => {
+    const restored = jobs.filter(job => !clearsItself(job) && (job.saveToDevice || job.status !== "saving")
+      && (job.saveToDevice || !isPreparing(job) || preparesOnServer(job.voice.engine))).map((job): PreparationJob => {
       // A finished job can resume downloading by ID. Older queue entries without an
       // ID go through normal preparation so the server can find or rebuild the audio.
       if (job.status === "saving" && (job.serverId || !preparesOnServer(job.voice.engine))) {
@@ -221,6 +225,14 @@ const update = (id: string, patch: Partial<PreparationJob>) => {
   const next = "message" in patch && !("step" in patch) ? { ...patch, step: undefined } : patch;
   usePreparation.setState((state) => ({ jobs: state.jobs.map((job) => job.id === id ? { ...job, ...next } : job) }));
 };
+
+/** The server has a reading. Refresh its catalogue so the library can show that without a device copy. */
+export function noteServerPrepared() {
+  if (!hasPreparationServer()) return;
+  void usePreparation.getState().refreshShared().finally(() => {
+    void import("./library").then(({ useLibrary }) => useLibrary.getState().refresh()).catch(() => {});
+  });
+}
 
 /** Submit local work to the server's machine scheduler. Cloud voices use their
  * own pools and never occupy a machine's reservation; Phonon readings queue for the Phonon server. */
@@ -309,7 +321,7 @@ async function run(job: PreparationJob, signal: AbortSignal) {
     const keyOf = (passage: { text: string }) => cacheKey({ text: passage.text, voice: job.voice.id, engine: job.voice.engine, openaiModel: job.openaiModel });
     const keys = passages.map(keyOf);
     const checkSaved = () => audioCache.hasMany(keys).catch(() => keys.map(() => false));
-    const saved = await checkSaved();
+    const saved = job.saveToDevice ? await checkSaved() : [];
     signal.throwIfAborted();
     const kept = saved.filter(Boolean).length;
     if (kept === passages.length) {
@@ -317,6 +329,7 @@ async function run(job: PreparationJob, signal: AbortSignal) {
       return;
     }
     const onServer = preparesOnServer(job.voice.engine);
+    if (!onServer && !job.saveToDevice) throw new Error("Server preparation is unavailable for this voice.");
     // Restored after a reload with the server's part already done.
     const serverDone = job.status === "saving";
     update(job.id, { total: passages.length, done: Math.max(job.done, kept), message: onServer && !serverDone ? SENDING : undefined });
@@ -336,8 +349,13 @@ async function run(job: PreparationJob, signal: AbortSignal) {
           // A lost connection says nothing about the queue; keep the last answer.
           ...(status?.unreachable ? {} : { ahead: status?.ahead, busy: status?.busy, prioritized: status?.prioritized || (status?.queued && raised.has(job.id)) || undefined }),
         });
-      }, signal);
+      }, signal, !!job.saveToDevice);
       signal.throwIfAborted();
+      if (!job.saveToDevice) {
+        update(job.id, { status: "ready", done: passages.length, total: passages.length, message: undefined, worker: undefined, waitingFor: undefined });
+        noteServerPrepared();
+        return;
+      }
       // The server is done with it: its place goes to the next reading while this one saves.
       const entry = active.get(job.id);
       if (entry) entry.saving = true;

@@ -162,7 +162,7 @@ export function ExportAudioDialog({ title, author, album, documents, onClose }: 
         </div>
       </div>
       {nothing ? (
-        <p className="m-0 text-sm text-fg2">Prepare audio first, then come back here to save it to a file.</p>
+        <p className="m-0 text-sm text-fg2">Choose “Save to this device” in the Library first, then return here to export a file.</p>
       ) : summary && (
         <>
           <Segmented label="What to save" value={tab} onChange={(next) => { if (!busy) setTab(next); }} options={[{ value: "backup", label: "Backup" }, { value: "audiobook", label: "Audiobook" }]} />
@@ -194,7 +194,7 @@ export function ExportAudioDialog({ title, author, album, documents, onClose }: 
                   ? "One file for podcast and audiobook players: an MP3 with a chapter for each document, or a WebM without chapters for Opus audio. This browser can’t make M4B files; Safari and the iPhone app can."
                   : "One M4B file with a chapter for each document, for Apple Books and other audiobook players. It can’t be loaded back into ReadAloud; use a backup for that."}
               </p>
-              {voices && voices.length === 0 && <p className="m-0 text-sm text-fg2">No voice has a whole document saved on this device yet. Prepare it fully first.</p>}
+              {voices && voices.length === 0 && <p className="m-0 text-sm text-fg2">No voice has a whole document saved on this device yet. Choose “Save to this device” in the Library first.</p>}
               {voices && voices.length > 0 && (
                 <div role="radiogroup" aria-label="Audiobook voice" className="flex flex-col gap-1 rounded-control border border-line p-1.5">
                   {voices.map((v) => (

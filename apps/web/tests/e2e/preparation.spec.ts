@@ -1,5 +1,5 @@
 import { test, expect } from "./fixtures";
-import { composeText, prepareFromPlayer } from "./helpers";
+import { composeText, prepareFromPlayer, saveOpenReadingOnDevice } from "./helpers";
 
 test("prepared audio plays through every passage offline without animation frames", async ({ page, context }) => {
   await page.addInitScript(() => {
@@ -16,8 +16,9 @@ test("prepared audio plays through every passage offline without animation frame
   await page.getByTestId("listen").click();
   await page.waitForURL(/\/read\/[a-z0-9-]+$/);
   await prepareFromPlayer(page);
-  await expect(page.getByText("Audio prepared — playback no longer waits on the server", { exact: true })).toBeVisible();
+  await expect(page.getByText("Audio prepared on the server", { exact: true })).toBeVisible();
   await page.getByRole("region", { name: "Player" }).getByRole("button", { name: /^Pause/ }).click();
+  await saveOpenReadingOnDevice(page);
   await context.route(/\/api\/(vs|preparations)(?:\/|$)/, (route) => route.abort("connectionrefused"));
   await page.reload();
   await page.locator('article [data-i="0"]').click();
@@ -66,7 +67,7 @@ test("preparing from the player covers all passages, continues with the page clo
   await context.route("**/api/vs/v1/audio/speech", (route) => { regenerated++; return route.abort("connectionrefused"); });
   const returned = await context.newPage();
   await returned.goto(reader);
-  await expect(returned.getByText("Audio prepared — playback no longer waits on the server", { exact: true })).toBeVisible();
+  await expect(returned.getByText("Audio prepared on the server", { exact: true })).toBeVisible();
   await returned.getByRole("region", { name: "Player" }).getByRole("button", { name: /^Play/ }).click();
   await expect(returned.getByRole("button", { name: /^Pause/ })).toBeVisible();
   await expect(returned.getByTestId("speech-error")).toHaveCount(0);

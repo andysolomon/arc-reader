@@ -20,7 +20,7 @@ describe("a device that plays WebM", () => {
   it("asks VoiceStudio for Opus and saves the same packets as WebM", async () => {
     const req = { text: "Hello there.", voice: "expr-voice-2-f", engine: "kittentts" };
     server = serve(replies(new Response(voicedOgg, { headers: { "content-type": "audio/ogg" } })));
-    const c = await synthesize(req);
+    const c = await synthesize({ ...req, requireSaved: true });
     expect(formats(server.generated())).toEqual(["opus"]);
     expect(c.mime).toBe("audio/webm");
     const kept = await audioCache.get(cacheKey(req));

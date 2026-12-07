@@ -25,9 +25,10 @@ describe("prepared audio coverage", () => {
   it("tells audio stored on this device apart from audio only the server has", () => {
     const server = key("One two. Three four.");
     const here = key("Five six.");
-    const [voice] = preparedVoices(rec, [bella], new Set([server, here]), "gpt-4o-mini-tts", new Set(), planReading(rec), new Set([here]));
+    const [voice] = preparedVoices(rec, [bella], new Set([server, here]), "gpt-4o-mini-tts", new Set(), planReading(rec), new Set([here]), new Set([server]));
     expect(voice.fraction).toBe(1);
     expect(voice.stored).toBe(1 / 3);
+    expect(voice.server).toBe(2 / 3);
   });
 
   it("matches the engine and OpenAI model used for playback", () => {

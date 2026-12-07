@@ -46,7 +46,7 @@ test.describe("Phonon voices (stub server)", () => {
     await page.addInitScript((expiredId) => {
       localStorage.setItem("readaloud:preparation-queue", JSON.stringify({ state: { jobs: [{
         id: "restored", serverId: expiredId, docId: "First", title: "First document", done: 2, total: 2,
-        status: "saving", openaiModel: "tts-1", wordTimings: false,
+        status: "saving", saveToDevice: true, openaiModel: "tts-1", wordTimings: false,
         voice: { id: "phonon:Hugh", name: "Hugh", engine: "phonon", kind: "preset", tags: [], hue: 1, lang: "EN" },
       }] }, version: 0 }));
     }, expiredId);
@@ -89,7 +89,7 @@ test.describe("Phonon voices (stub server)", () => {
     expect(requests.every((item) => item.engine === "phonon" && item.voice === "phonon:Hugh" && item.protocol === "openai")).toBe(true);
     const job = await response.json() as { id: string };
     await expect(page.getByRole("button", { name: /^(Play|Pause)/ })).toHaveAttribute("data-playing", "true");
-    await expect(page.getByText("Audio prepared — playback no longer waits on the server", { exact: true })).toBeVisible();
+    await expect(page.getByText("Audio prepared on the server", { exact: true })).toBeVisible();
     expect(await (await context.request.get(`/api/preparations/${job.id}`)).json()).toMatchObject({ state: "done", done: 3, total: 3, worker: "Phonon" });
     // The reading is shared: any device can fetch it from the web server.
     const clip = await context.request.get(`/api/preparations/${job.id}/audio/2`);

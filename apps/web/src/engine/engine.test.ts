@@ -211,7 +211,7 @@ describe("prepared audio playback", () => {
 });
 
 describe("prepare", () => {
-  it("submits the entire document to the server before downloading its clips", async () => {
+  it("submits the entire document to the server without downloading its clips", async () => {
     const job = deferred<void>();
     const prepareAudio = vi.fn<NonNullable<ConstructorParameters<typeof PlaybackEngine>[0]["prepareAudio"]>>(() => job.promise);
     synth.mockResolvedValue(chunk());
@@ -223,7 +223,7 @@ describe("prepare", () => {
     expect(synth).not.toHaveBeenCalled();
     job.resolve();
     await run;
-    expect(synth).toHaveBeenCalledTimes(3);
+    expect(synth).not.toHaveBeenCalled();
   });
 
   it("reports generation errors instead of claiming success", async () => {

@@ -97,7 +97,10 @@ export function prioritizePreparation(id: string, now = false): Promise<Preparat
   });
 }
 export function serverPreparedKeys(): string[] {
-  return [...new Set(shared.flatMap((job) => job.available.map((index) => job.keys[index])))];
+  const remote = shared.flatMap((job) => job.available.map((index) => job.keys[index]));
+  // A reading this device just finished is prepared even before the next catalogue refresh.
+  const local = saved().flatMap((job) => job.ready ?? []);
+  return [...new Set([...remote, ...local])];
 }
 const matches = (job: SharedPreparation, requests: PreparationRequest[]) => job.keys.length === requests.length && job.keys.every((key, i) => key === requests[i].key);
 interface SavedPreparation {
@@ -105,6 +108,8 @@ interface SavedPreparation {
   signature: string;
   keys: string[];
   active: boolean;
+  /** Passage keys the server kept, once the job finished. Cached-on-device passages are left out. */
+  ready?: string[];
 }
 type PreparationProgress = (done: number, total: number, status?: PreparationStatus) => void;
 interface PreparationObserver { signal?: AbortSignal; progress?: PreparationProgress }
@@ -305,7 +310,8 @@ export async function prepareAudio(requests: PreparationRequest[], start: number
       ({ done, total } = status);
       progress?.(status.done, status.total, status);
       if (status.state !== "running") {
-        save(saved().map((job) => job.id === id ? { ...job, active: false } : job));
+        const ready = status.state === "done" ? requests.filter((item) => !item.cached).map((item) => item.key) : undefined;
+        save(saved().map((job) => job.id === id ? { ...job, active: false, ...(ready ? { ready } : {}) } : job));
         if (status.state === "error") throw new Error(status.error || "Could not prepare audio. Please retry.");
         if (status.state === "cancelled") throw new Error("Audio preparation was cancelled.");
         return;
