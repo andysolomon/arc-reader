@@ -14,6 +14,8 @@ import { useLibrary } from "../state/library";
 import { toast } from "../state/toast";
 import { writeClipboardText } from "../lib/clipboard";
 import { useBreakpoint } from "../hooks/useMedia";
+import { useBack } from "../hooks/useBack";
+import { isReader, isShare } from "../shell/routes";
 import { downloadFile } from "../lib/webmOpus";
 
 function safeName(s: string) {
@@ -26,6 +28,7 @@ export function PlayerHost() {
   const browserOnly = useSettings((s) => s.engine === LOCAL_ENGINE);
   const { pathname } = useLocation();
   const navigate = useNavigate();
+  const back = useBack("/library");
   const p = usePlayer();
   const focus = usePlayer((s) => s.focus);
   const voice = getVoice(p.voiceId);
@@ -119,6 +122,11 @@ export function PlayerHost() {
     onDownload,
     onShare,
     onAddToLibrary,
+    // On the reader, leave that screen too. Elsewhere the bar just goes away.
+    onClose: () => {
+      if (isReader(pathname) && !isShare(pathname)) back();
+      usePlayer.getState().close();
+    },
     // The same in-place picker as the avatar; voices with audio saved for this document come first.
     onChangeVoice: () => setPickerOpen(true),
     menuOpen: p.menuOpen,

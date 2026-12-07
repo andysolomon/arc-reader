@@ -67,10 +67,16 @@ export function Reader() {
   const library = useLibrary((s) => s.items);
   const chapters = useChapters();
 
+  // This document has been shown. Closing the player clears it; that must not load it straight back.
+  const shown = useRef<string | null>(null);
   // Pull the shared library first so deep links also work on a new device.
   useEffect(() => {
     if (!id || id === "new") return;
-    if (doc?.id === id) return;
+    if (doc?.id === id) {
+      shown.current = id;
+      return;
+    }
+    if (!doc && shown.current === id) return;
     let alive = true;
     void syncLibrary().then(() => docs.get(id)).then((rec) => {
       if (!alive) return;
