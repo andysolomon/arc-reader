@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, LayoutGrid, X } from "lucide-react";
+import { PictureStage } from "./PictureStage";
 import { cn } from "../lib/cn";
 
 export interface ViewerItem {
@@ -37,6 +38,7 @@ export function ViewerImage({ src, alt }: { src: string; alt: string }) {
  */
 export function ImageViewer({ items, at, onChange, label = "Images", note }: ImageViewerProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const pictureKey = useRef<((key: string) => boolean) | null>(null);
   const prev = useRef<Element | null>(null);
   const [fromGrid, setFromGrid] = useState(false);
   const open = at !== null && items.length > 0;
@@ -61,13 +63,15 @@ export function ImageViewer({ items, at, onChange, label = "Images", note }: Ima
       // Nothing reaches the page underneath while this is open: no playing, seeking or focus mode.
       if (e.key !== "Tab") e.stopPropagation();
       if (e.key === "Escape") { e.preventDefault(); keys.current.close(); }
+      else if (!e.ctrlKey && !e.metaKey && !e.altKey && pictureKey.current?.(e.key)) e.preventDefault();
       else if (e.key === "ArrowLeft") { e.preventDefault(); keys.current.step(-1); }
       else if (e.key === "ArrowRight") { e.preventDefault(); keys.current.step(1); }
       else if (e.key === "Tab") {
         const f = focusables();
         if (!f.length) { e.preventDefault(); return; }
         const first = f[0], last = f[f.length - 1];
-        if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) { e.preventDefault(); last.focus(); }
+        if (!ref.current?.contains(document.activeElement)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+        else if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) { e.preventDefault(); last.focus(); }
         else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       }
     };
@@ -80,8 +84,6 @@ export function ImageViewer({ items, at, onChange, label = "Images", note }: Ima
       (prev.current as HTMLElement | null)?.focus?.({ preventScroll: true });
     };
   }, [open]);
-
-  const swipe = useRef<{ x: number; y: number } | null>(null);
 
   if (!open) return null;
   const button = "grid size-11 shrink-0 place-items-center rounded-full border-0 bg-white/10 text-white transition-colors duration-fast hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white";
@@ -138,30 +140,9 @@ export function ImageViewer({ items, at, onChange, label = "Images", note }: Ima
                 <ChevronLeft size={22} strokeWidth={1.5} />
               </button>
             )}
-            <div
-              className="relative h-full min-w-0 flex-1 py-2"
-              style={{ touchAction: "pinch-zoom" }}
-              onPointerDown={(e) => { swipe.current = { x: e.clientX, y: e.clientY }; }}
-              onPointerUp={(e) => {
-                const start = swipe.current;
-                swipe.current = null;
-                if (!start) return;
-                const dx = e.clientX - start.x, dy = e.clientY - start.y;
-                if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
-                // A tap on the dark around the picture closes it, as it would a lightbox anywhere.
-                else if (Math.abs(dx) < 6 && Math.abs(dy) < 6 && e.target === e.currentTarget) close();
-              }}
-              onPointerCancel={() => { swipe.current = null; }}
-            >
-              <div
-                key={item.key}
-                data-viewer-stage
-                className="pointer-events-none grid size-full place-items-center animate-fadein [&>*]:pointer-events-auto"
-                style={{ containerType: "size" }}
-              >
-                {item.view}
-              </div>
-            </div>
+            <PictureStage key={item.key} buttonClass={button} onStep={step} onClose={close} keyHandler={pictureKey}>
+              {item.view}
+            </PictureStage>
             {many && (
               <button type="button" aria-label="Next picture" title="Next (→)" onClick={() => step(1)} className={cn(button, "hidden sm:grid")}>
                 <ChevronRight size={22} strokeWidth={1.5} />
