@@ -158,6 +158,35 @@ test("a cover opens full screen, steps to the next, and the gallery shows them a
   await expect(text.getByRole("button", { name: "All 3 covers" })).toBeFocused();
 });
 
+test.describe("cover gestures", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("pinches and pans the current cover, then fits the next one", async ({ page, context }) => {
+    await coverServer(page);
+    await read(page);
+    await page.getByRole("button", { name: "View the cover for Bread Notes full screen" }).tap();
+    const viewer = page.getByRole("dialog", { name: "Bread Notes" });
+    const cover = viewer.locator("[data-cover]");
+    const fitted = (await cover.boundingBox())!;
+    const x = fitted.x + fitted.width / 2, y = fitted.y + fitted.height / 2;
+    const cdp = await context.newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", xs: number[]) =>
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: xs.map((x, id) => ({ x, y, id })) });
+    await touch("touchStart", [x - 30, x + 30]);
+    await touch("touchMove", [x - 75, x + 75]);
+    await touch("touchEnd", []);
+    await expect.poll(async () => (await cover.boundingBox())!.width).toBeGreaterThan(2 * fitted.width);
+    expect(await page.evaluate(() => window.visualViewport?.scale)).toBe(1);
+    const zoomed = (await cover.boundingBox())!;
+    await touch("touchStart", [x]);
+    await touch("touchMove", [x - 90]);
+    await touch("touchEnd", []);
+    await expect.poll(async () => (await cover.boundingBox())!.x).toBeLessThan(zoomed.x - 60);
+    await viewer.getByRole("button", { name: "Next picture" }).click();
+    await expect(page.getByRole("dialog", { name: "The starter" }).getByLabel("Image zoom")).toHaveText("100%");
+  });
+});
+
 test("a cover still being drawn does not open", async ({ page }) => {
   await coverServer(page, "generating");
   await read(page);
