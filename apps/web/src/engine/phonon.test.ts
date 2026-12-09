@@ -53,7 +53,7 @@ describe("Phonon", () => {
 
   it("replays cached audio without a request, but never a clip from another Phonon model", async () => {
     server = serve(replies(speech(), speech()));
-    await synthesize(req);
+    await synthesize({ ...req, requireSaved: true });
     expect((await synthesize(req)).source).toBe("cache");
     expect(server.generated()).toHaveLength(1);
     vi.resetModules();
@@ -74,7 +74,7 @@ describe("Phonon", () => {
     const other = { ...req, text: "Another passage." };
     await prepareInBackground([req, other], 0, progress);
     expect(server.sent[0]).toMatchObject({ url: "/api/preparations", method: "POST" });
-    expect((server.sent[0].body as { requests: unknown[] }).requests).toEqual([req, other].map((r) => ({ key: cacheKey(r), text: r.text, voice: r.voice, engine: "phonon", protocol: "openai", cached: false })));
+    expect((server.sent[0].body as { requests: unknown[] }).requests).toEqual([req, other].map((r) => ({ key: cacheKey(r), text: r.text, voice: r.voice, engine: "phonon", protocol: "openai" })));
     expect(progress).toHaveBeenLastCalledWith(2, 2, expect.objectContaining({ worker: "Phonon" }));
     // Nothing was generated from the device.
     expect(urls().every((url) => url.startsWith("/api/preparations"))).toBe(true);

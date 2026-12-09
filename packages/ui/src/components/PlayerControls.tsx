@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { SkipBack, SkipForward, MoreHorizontal, Download, Share2, Plus, Mic } from "lucide-react";
+import { SkipBack, SkipForward, MoreHorizontal, Download, Share2, Plus, Mic, X } from "lucide-react";
 import { cn } from "../lib/cn";
 import type { Voice } from "../lib/types";
 import { fmtTime } from "../lib/format";
@@ -43,6 +43,8 @@ export interface PlayerActions {
   onShare?: () => void;
   onAddToLibrary?: () => void;
   onChangeVoice?: () => void;
+  /** Stop this reading and leave the reader. Omitted where the player cannot be dismissed. */
+  onClose?: () => void;
   menuOpen: boolean;
   onMenuOpenChange: (open: boolean) => void;
 }
@@ -82,6 +84,15 @@ export function TimeReadout({ elapsed, remaining, status, className }: { elapsed
       <span aria-label="Elapsed">{fmtTime(elapsed)}</span> <span className="text-fg3">/</span> <span aria-label="Remaining">−{fmtTime(remaining)}</span>
       {status ? <span className="block truncate font-sans text-[10px] text-fg2" aria-live="polite">{status}</span> : null}
     </div>
+  );
+}
+
+/** Dismiss the reading. On a phone it sits on the title row, clear of the transport controls. */
+export function PlayerCloseButton({ onClose, size = 36, className }: { onClose: () => void; size?: 32 | 36 | 44; className?: string }) {
+  return (
+    <IconButton label="Close reader" size={size} className={cn("shrink-0", className)} onClick={(e) => { e.stopPropagation(); onClose(); }}>
+      <X size={size >= 44 ? 18 : 16} strokeWidth={1.5} />
+    </IconButton>
   );
 }
 

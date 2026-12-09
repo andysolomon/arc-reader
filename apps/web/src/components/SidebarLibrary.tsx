@@ -32,6 +32,7 @@ export function SidebarLibrary() {
   const [q, setQ] = useState("");
   const [, setOpened] = useState(0);
   const [details, setDetails] = useState<Reading | null>(null);
+  const [deviceVoice, setDeviceVoice] = useState<string>();
   const [prepareId, setPrepareId] = useState<string | null>(null);
   const detailsItem = details ? items.find((it) => it.rec.id === details.docId) : undefined;
   const prepareItem = prepareId ? items.find((it) => it.rec.id === prepareId) : undefined;
@@ -167,8 +168,8 @@ export function SidebarLibrary() {
           <li className="px-2 py-3 text-[13px] leading-5 text-fg2">{items.length ? "No document matches." : "Documents you listen to appear here."}</li>
         )}
       </ul>
-      {detailsItem && details && !prepareItem && <PreparationDetails it={detailsItem} reading={details} defaultVoice={defaultVoice} onClose={() => setDetails(null)} onChooseVoices={() => { setDetails(null); setPrepareId(details.docId); }} />}
-      {prepareItem && <PrepareDialog documents={[prepareItem]} onClose={() => setPrepareId(null)} />}
+      {detailsItem && details && !prepareItem && <PreparationDetails it={detailsItem} reading={details} defaultVoice={defaultVoice} onClose={() => setDetails(null)} onChooseVoices={(voice) => { setDeviceVoice(voice); setDetails(null); setPrepareId(details.docId); }} />}
+      {prepareItem && <PrepareDialog deviceVoice={deviceVoice} documents={[prepareItem]} onClose={() => { setPrepareId(null); setDeviceVoice(undefined); }} />}
     </>
   );
 }

@@ -10,6 +10,7 @@ import { segment } from "../lib/segment";
 import { getVoice, voiceLang, isLocalVoice } from "./voices";
 import { LOCAL_ENGINE } from "../engine/types";
 import { useSettings } from "./settings";
+import { noteServerPrepared } from "./preparation";
 import { toast } from "./toast";
 import { JAMAICAN_PATOIS_VOICE_ID } from "../data/voices";
 import { hasPatois, preparePatois } from "../lib/patois";
@@ -25,7 +26,7 @@ let prerendering: AbortController | null = null;
 let describingDeck: string | null = null;
 /** The document whose audio finished preparing while its slides were still being described. */
 let heldBack: string | null = null;
-const PREPARED = "Audio prepared — playback no longer waits on the server";
+const PREPARED = "Audio prepared on the server";
 /** Code explanations and image descriptions being written for the open reading after it started. */
 let describing: AbortController | null = null;
 let retryPreparation: (() => Promise<boolean>) | null = null;
@@ -348,6 +349,7 @@ export const usePlayer = create<PlayerState & Actions>()((set, get) => {
           if (prerendering === controller) set({ prerendering: { done: completed, total, ...(status?.unreachable ? { unreachable: true } : {}) } });
         }, controller.signal);
         if (!controller.signal.aborted && get().doc === doc) {
+          noteServerPrepared();
           if (describingDeck === doc.id) heldBack = doc.id;
           else toast(PREPARED);
         }
@@ -370,6 +372,8 @@ export const usePlayer = create<PlayerState & Actions>()((set, get) => {
       describing = null;
       get().cancelPreparation();
       get().cancelPrerender();
+      // Pause writes the place down before unload drops the document.
+      engine.pause();
       engine.unload();
       set({ doc: null, record: null, summary: false, focus: false, menuOpen: false, speechError: null });
     },

@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
-import { Button, Dialog, Input, ProgressBar, ProgressRing, VoiceServiceName, cn } from "@readaloud/ui";
-import { ChevronsUp, Search, Volume2, Zap } from "lucide-react";
+import { Button, Dialog, Input, ProgressBar, ProgressRing, Segmented, VoiceServiceName, cn } from "@readaloud/ui";
+import { ChevronsUp, Download, Search, Volume2, Zap } from "lucide-react";
 import { JAMAICAN_PATOIS_VOICE_ID, voiceSource } from "../data/voices";
 import { FISH_ENGINE, FISH_MODEL, baseFor, cacheKeyPrefix, isPaidEngine, openaiModelFor, preparesOnServer } from "../engine/providers";
 import { remainingBytes } from "../lib/audioSize";
@@ -210,14 +210,34 @@ export function ShelfSummary({ items, className, whole }: { items: LibraryItem[]
   );
 }
 
-export function PrepareDialog({ documents, onClose, onQueued }: { documents: LibraryItem[]; onClose: () => void; /** Preparation was asked for, rather than the dialog dismissed */ onQueued?: () => void }) {
+type Destination = "server" | "device";
+interface PrepareDialogProps {
+  documents: LibraryItem[];
+  onClose: () => void;
+  onQueued?: () => void;
+  deviceVoice?: string;
+}
+
+export function PrepareDialog(props: PrepareDialogProps) {
+  const [destination, setDestination] = useState<Destination>(props.deviceVoice ? "device" : "server");
+  return (
+    <Dialog open onClose={props.onClose} title="Prepare audio" initialFocus="dialog" className="max-h-[calc(100dvh-48px)]">
+      <Segmented label="Audio destination" value={destination} onChange={setDestination} options={[{ value: "server", label: "Prepare on server" }, { value: "device", label: "Save to this device" }]} />
+      <PreparationChoices key={destination} {...props} destination={destination} />
+    </Dialog>
+  );
+}
+
+function PreparationChoices({ documents, onClose, onQueued, destination, deviceVoice }: PrepareDialogProps & { destination: Destination }) {
+  const offline = destination === "device";
   const voices = useVoices((s) => s.voices);
   const defaultVoice = useSettings((s) => s.voice);
-  const available = useMemo(() => voices.filter((v) => v.engine !== LOCAL_ENGINE && !!baseFor(v.engine)), [voices]);
+  const available = useMemo(() => voices.filter((v) => v.engine !== LOCAL_ENGINE && !!baseFor(v.engine) && (offline || preparesOnServer(v.engine))), [voices, offline]);
   const [selected, setSelected] = useState<string[]>(() => {
     // Preselect the voices a document still needs: its reading voice and any partly prepared voice, but not finished ones.
+    if (offline && deviceVoice) return [deviceVoice];
     const used = new Set(documents.flatMap((it) => {
-      const complete = new Set(it.prepared.filter((v) => v.fraction >= 1).map((v) => v.voiceId));
+      const complete = new Set(it.prepared.filter((v) => (offline ? v.stored ?? 0 : v.server ?? 0) >= 1).map((v) => v.voiceId));
       return [it.rec.voice ?? defaultVoice, ...it.prepared.map((v) => v.voiceId)].filter((id) => !complete.has(id));
     }));
     return available.filter((v) => used.has(v.id)).map((v) => v.id);
@@ -242,15 +262,15 @@ export function PrepareDialog({ documents, onClose, onQueued }: { documents: Lib
     return [{ name: voice.name, cost: total }];
   }), [chosen, documents, openaiModel, premium]);
   const start = () => {
-    const count = usePreparation.getState().enqueue(documents.map((it) => it.rec), chosen);
-    toast(count ? `Queued ${count} ${count === 1 ? "reading" : "readings"} to prepare` : "These readings are already queued");
+    const count = usePreparation.getState().enqueue(documents.map((it) => it.rec), chosen, destination);
+    toast(count ? `Queued ${count} ${count === 1 ? "reading" : "readings"} to ${offline ? "save on this device" : "prepare on the server"}` : "These readings are already queued");
     onQueued?.();
     onClose();
   };
   return (
-    <Dialog open onClose={onClose} title="Prepare audio" initialFocus="dialog" className="max-h-[calc(100dvh-48px)]">
-      <p className="m-0 text-sm text-fg2">Choose voices for {documents.length === 1 ? `“${catalogue(documents[0].rec).title}”` : `${documents.length} documents`}. Saved audio is reused. Preparation continues as you browse; keep this tab open.</p>
-      <p className="m-0 text-[12px] text-fg2">VoiceStudio prepares one reading at a time on each configured machine and queues the rest. Cloud providers run independently, with up to {PREPARATION_CONCURRENCY} readings each.</p>
+    <>
+      <p className="m-0 text-sm text-fg2">Choose voices for {documents.length === 1 ? `“${catalogue(documents[0].rec).title}”` : `${documents.length} documents`}. {offline ? "Keep this tab open while the audio is saved for offline playback." : "The server keeps the prepared audio for online playback."}</p>
+      {offline && <p className="m-0 text-[12px] text-fg2">VoiceStudio prepares one reading at a time on each configured machine and queues the rest. Cloud providers run independently, with up to {PREPARATION_CONCURRENCY} readings each.</p>}
       {available.length > 0 ? <>
         <Input leading={<Search size={16} aria-hidden />} aria-label="Search preparation voices" placeholder="Find a voice or provider" value={query} onChange={(e) => setQuery(e.target.value)} />
         <div role="group" aria-label="Preparation voices" className="flex min-h-0 max-h-[42dvh] flex-col gap-1 overflow-y-auto rounded-control border border-line p-2">
@@ -274,9 +294,9 @@ export function PrepareDialog({ documents, onClose, onQueued }: { documents: Lib
       </> : <p className="m-0 text-sm text-fg2">Connect a speech provider to prepare audio. The browser voice speaks live and cannot be saved.</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" leading={<Zap size={15} />} disabled={chosen.length === 0 || documents.length === 0} onClick={start}>Prepare {documents.length * chosen.length} {documents.length * chosen.length === 1 ? "reading" : "readings"}</Button>
+        <Button variant="primary" leading={<Zap size={15} />} disabled={chosen.length === 0 || documents.length === 0} onClick={start}>{offline ? "Save" : "Prepare"} {documents.length * chosen.length} {documents.length * chosen.length === 1 ? "reading" : "readings"}</Button>
       </div>
-    </Dialog>
+    </>
   );
 }
 
@@ -316,7 +336,7 @@ function useTimeLeft(step: { key: string; done: number; total: number } | null |
 }
 
 /** What one voice has prepared for one document, and the controls to move it through the queue. */
-export function PreparationDetails({ it, reading, defaultVoice, onClose, onChooseVoices, onSaveAudio }: { it: LibraryItem; reading: Reading; defaultVoice: string; onClose: () => void; onChooseVoices: () => void; /** Save the document's audio to a file */ onSaveAudio?: () => void }) {
+export function PreparationDetails({ it, reading, defaultVoice, onClose, onChooseVoices, onSaveAudio }: { it: LibraryItem; reading: Reading; defaultVoice: string; onClose: () => void; onChooseVoices: (deviceVoice?: string) => void; /** Save the document's audio to a file */ onSaveAudio?: () => void }) {
   const jobs = usePreparation((s) => s.jobs);
   const openaiModel = useSettings((s) => s.openaiModel);
   const voices = useVoices((s) => s.voices);
@@ -327,7 +347,9 @@ export function PreparationDetails({ it, reading, defaultVoice, onClose, onChoos
   const saved = it.prepared.find((v) => v.voiceId === reading.voiceId && v.engine === reading.engine);
   const known = voices.find((v) => v.id === reading.voiceId && v.engine === reading.engine);
   const voice = job?.voice ?? known ?? saved ?? last?.voice ?? getVoice(reading.voiceId);
-  const savedPercent = Math.floor((saved?.fraction ?? 0) * 100);
+  const stepSaved = job?.status === "saving" && job.step?.total ? job.step.done / job.step.total : 0;
+  const savedPercent = Math.floor(Math.max(saved?.stored ?? 0, stepSaved) * 100);
+  const serverReady = (saved?.server ?? 0) === 1 || (last?.status === "ready" && !last.saveToDevice && !last.message && preparesOnServer(reading.engine));
   const title = catalogue(it.rec).title;
   const server = !!job && (!!job.serverId || preparesOnServer(job.voice.engine));
   // Readings this device has not handed over yet wait in its own queue, in order.
@@ -340,6 +362,7 @@ export function PreparationDetails({ it, reading, defaultVoice, onClose, onChoos
     ? job.message ?? (job.status === "queued" ? `Queued · waiting for ${job.waitingFor ?? (server ? "a free machine" : "its turn")}`
       : job.status === "saving" ? "Saving audio on this device" : `Preparing${job.worker ? ` on ${job.worker}` : ""}`)
     : last?.status === "error" ? last.message || "Preparation failed"
+    : serverReady ? "Prepared on the server"
     : savedPercent >= 100 ? "Prepared"
     : last?.status === "cancelled" ? "Cancelled · saved audio kept"
     : last?.status === "ready" ? last.message ?? (last.remote ? "Prepared on the server" : "Prepared")
@@ -365,10 +388,14 @@ export function PreparationDetails({ it, reading, defaultVoice, onClose, onChoos
     catch (error) { toast(`Could not move this reading up. ${(error as Error).message}`); }
     finally { setMoving(null); }
   };
-  const canPrepare = !job && savedPercent < 100 && !!known && known.engine !== LOCAL_ENGINE && !!baseFor(known.engine);
+  const canPrepare = !job && !serverReady && !!known && preparesOnServer(known.engine) && !!baseFor(known.engine);
+  const canSave = !job && savedPercent < 100 && !!known && known.engine !== LOCAL_ENGINE && !!baseFor(known.engine);
+  const saveToDevice = () => {
+    if (!known) return;
+    if (isPaidEngine(known.engine)) return onChooseVoices(known.id);
+    usePreparation.getState().enqueue([it.rec], [known], "device");
+  };
   const prepare = () => {
-    // Paid voices show their cost before anything is made.
-    if (isPaidEngine(known!.engine)) return onChooseVoices();
     usePreparation.getState().enqueue([it.rec], [known!]);
   };
   const row = "grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-3 py-2";
@@ -412,13 +439,14 @@ export function PreparationDetails({ it, reading, defaultVoice, onClose, onChoos
         <div className={row}><dt className="text-fg2">Role</dt><dd className="m-0 text-fg">{(it.rec.voice ?? defaultVoice) === reading.voiceId ? "Reading voice" : "Extra prepared voice"}</dd></div>
         {queuedAt ? <div className={row}><dt className="text-fg2">Queued</dt><dd className="m-0 text-fg">{dateLabel(queuedAt)} at {new Date(queuedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</dd></div> : null}
       </dl>
-      {(job || canPrepare) && (
+      {(job || canPrepare || canSave) && (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-2">
             {job?.status === "queued" && <Button leading={<ChevronsUp size={15} />} disabled={ahead === 0 || !!moving} loading={moving === "next"} onClick={() => void move(false)}>Prepare next</Button>}
             {job?.status === "queued" && job.serverId && <Button leading={<Zap size={15} />} disabled={!job.busy || !!moving} loading={moving === "now"} onClick={() => void move(true)}>Start now</Button>}
-            {job && <Button variant="danger" onClick={() => usePreparation.getState().cancel(job.id)}>Cancel preparation</Button>}
-            {canPrepare && <Button variant="primary" leading={<Zap size={15} />} onClick={prepare}>{last?.status === "error" ? "Try again" : savedPercent > 0 ? "Finish preparing" : "Prepare audio"}</Button>}
+            {canSave && <Button leading={<Download size={15} />} onClick={saveToDevice}>Save to this device</Button>}
+            {job && <Button variant="danger" onClick={() => usePreparation.getState().cancel(job.id)}>{job.saveToDevice ? "Cancel save" : "Cancel preparation"}</Button>}
+            {canPrepare && <Button variant="primary" leading={<Zap size={15} />} onClick={prepare}>{last?.status === "error" ? "Try again" : (saved?.server ?? 0) > 0 ? "Finish preparing" : "Prepare audio"}</Button>}
           </div>
           {job?.status === "queued" && (
             <p className="m-0 text-[12px] text-fg2">
@@ -432,7 +460,7 @@ export function PreparationDetails({ it, reading, defaultVoice, onClose, onChoos
       )}
       <div className="flex flex-wrap justify-between gap-2">
         <div className="-ml-3 flex flex-wrap gap-1">
-          <Button variant="ghost" onClick={onChooseVoices}>More voices…</Button>
+          <Button variant="ghost" onClick={() => onChooseVoices()}>More voices…</Button>
           {onSaveAudio && savedPercent > 0 && <Button variant="ghost" onClick={onSaveAudio}>Save audio…</Button>}
         </div>
         <Button onClick={onClose}>Close</Button>
@@ -443,7 +471,7 @@ export function PreparationDetails({ it, reading, defaultVoice, onClose, onChoos
 
 /** Space the readings still to be made would take on this device, each and together, once downloaded. */
 function useSpaceNeeded(jobs: PreparationJob[]) {
-  const device = useDeviceAudio(jobs.some(isPreparing));
+  const device = useDeviceAudio(jobs.some((job) => job.saveToDevice && isPreparing(job)));
   const items = useLibrary((s) => s.items);
   return useMemo(() => {
     if (!device) return null;
@@ -451,7 +479,7 @@ function useSpaceNeeded(jobs: PreparationJob[]) {
     const byJob = new Map<string, number>();
     let total = 0;
     for (const job of jobs) {
-      const rec = isPreparing(job) ? recs.get(job.docId) : undefined;
+      const rec = job.saveToDevice && isPreparing(job) ? recs.get(job.docId) : undefined;
       if (!rec) continue;
       const prefix = cacheKeyPrefix({ voice: job.voice.id, engine: job.voice.engine, openaiModel: job.openaiModel });
       const bytes = remainingBytes(planReading(rec), job.voice.id === JAMAICAN_PATOIS_VOICE_ID, prefix, device.saved, device.rates);
@@ -574,7 +602,7 @@ export function PreparationQueue({ onDetails }: { onDetails?: (reading: Reading)
                   <VoiceServiceName source={voiceSource(job.voice)} className="shrink-0">{job.voice.name}</VoiceServiceName>
                   <span aria-hidden className="text-fg3">·</span>
                   <span className={cn("truncate", job.status === "error" && "text-danger", job.status === "preparing" && "text-accent")}>
-                    {job.status === "preparing" ? job.message ?? `Preparing${job.worker ? ` on ${job.worker}` : ""} · ${job.done}/${job.total} passages` : job.status === "saving" ? `${Math.floor((stored.get(job.id) ?? 0) * 100)}% saved · ${job.message ?? "Saving audio on this device"}` : job.status === "ready" ? job.message ?? (job.remote ? "Prepared on server" : "Prepared") : job.status === "error" ? job.message : job.status === "cancelled" ? "Cancelled · saved audio kept" : job.message ?? `Queued · waiting for ${job.waitingFor ?? "a free machine"}`}
+                    {job.status === "preparing" ? job.message ?? `Preparing${job.worker ? ` on ${job.worker}` : ""} · ${job.done}/${job.total} passages` : job.status === "saving" ? `${Math.floor((stored.get(job.id) ?? 0) * 100)}% saved · ${job.message ?? "Saving audio on this device"}` : job.status === "ready" ? job.message ?? (job.saveToDevice ? "Saved on this device" : "Prepared on the server") : job.status === "error" ? job.message : job.status === "cancelled" ? "Cancelled · saved audio kept" : job.message ?? `Queued · waiting for ${job.waitingFor ?? "a free machine"}`}
                   </span>
                 </div>
               </button>

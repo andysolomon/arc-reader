@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { unzipSync, strFromU8 } from "fflate";
 import { test, expect } from "./fixtures";
-import { composeText, prepareFromPlayer } from "./helpers";
+import { composeText, prepareFromPlayer, saveDetailsOnDevice } from "./helpers";
 
 test("prepared audio saves to a file, leaves the device, and loads back", async ({ page }) => {
   await page.goto("/");
@@ -9,13 +9,15 @@ test("prepared audio saves to a file, leaves the device, and loads back", async 
   await page.getByTestId("listen").click();
   await page.waitForURL(/\/read\/[a-z0-9-]+$/);
   await prepareFromPlayer(page);
-  await expect(page.getByText("Audio prepared — playback no longer waits on the server", { exact: true })).toBeVisible();
+  await expect(page.getByText("Audio prepared on the server", { exact: true })).toBeVisible();
   await page.getByRole("region", { name: "Player" }).getByRole("button", { name: /^Pause/ }).click();
 
   await page.goto("/library");
   const chip = page.getByRole("group", { name: "Prepared audio" }).getByRole("button").first();
   await chip.click();
-  await page.getByRole("dialog", { name: "Audio preparation" }).getByRole("button", { name: "Save audio…" }).click();
+  const details = page.getByRole("dialog", { name: "Audio preparation" });
+  await saveDetailsOnDevice(details);
+  await details.getByRole("button", { name: "Save audio…" }).click();
   const dialog = page.getByRole("dialog", { name: "Save audio" });
   await expect(dialog.getByRole("status").first()).toContainText("on this device");
 
@@ -38,7 +40,10 @@ test("prepared audio saves to a file, leaves the device, and loads back", async 
   await dialog.getByRole("button", { name: /^Remove .+ from this device$/ }).click();
   await expect(dialog.getByText(/^Removed .+ from this device\. Load the file/)).toBeVisible();
   await dialog.getByRole("button", { name: "Done" }).click();
-  await expect(chip).toHaveAttribute("title", /not prepared/);
+  await expect(chip).toHaveAttribute("title", /100% prepared/);
+  await chip.click();
+  await expect(page.getByRole("dialog", { name: "Audio preparation" })).toContainText("0% saved");
+  await page.getByRole("button", { name: "Close" }).click();
 
   // Loading the file back puts every passage where playback finds it.
   await page.goto("/settings");
@@ -67,12 +72,14 @@ test("a fully prepared reading saves as an audiobook", async ({ page }) => {
   await page.getByTestId("listen").click();
   await page.waitForURL(/\/read\/[a-z0-9-]+$/);
   await prepareFromPlayer(page);
-  await expect(page.getByText("Audio prepared — playback no longer waits on the server", { exact: true })).toBeVisible();
+  await expect(page.getByText("Audio prepared on the server", { exact: true })).toBeVisible();
   await page.getByRole("region", { name: "Player" }).getByRole("button", { name: /^Pause/ }).click();
 
   await page.goto("/library");
   await page.getByRole("group", { name: "Prepared audio" }).getByRole("button").first().click();
-  await page.getByRole("dialog", { name: "Audio preparation" }).getByRole("button", { name: "Save audio…" }).click();
+  const prepared = page.getByRole("dialog", { name: "Audio preparation" });
+  await saveDetailsOnDevice(prepared);
+  await prepared.getByRole("button", { name: "Save audio…" }).click();
   const dialog = page.getByRole("dialog", { name: "Save audio" });
   await dialog.getByRole("radio", { name: "Audiobook" }).click();
   await expect(dialog.getByRole("radiogroup", { name: "Audiobook voice" }).getByText("Complete")).toBeVisible();

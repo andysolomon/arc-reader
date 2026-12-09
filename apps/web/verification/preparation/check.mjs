@@ -22,6 +22,7 @@ const here = dirname(fileURLToPath(import.meta.url));
  */
 const RUNS = [
   { config: "PreparationQueue.cfg", expect: "pass" },
+  { config: "PreparationQueue.server-only.cfg", expect: "pass" },
   { config: "PreparationQueue.179a031.cfg", expect: "PlacesComeBack" },
   { config: "PreparationQueue.86d7c09-resend.cfg", expect: "NoResendAfterReload" },
   { config: "PreparationQueue.86d7c09-rewalk.cfg", expect: "NoRewalk" },

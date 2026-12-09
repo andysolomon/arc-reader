@@ -543,7 +543,7 @@ const SEQS = {
               { op: "alt", id: "clip", ops: [
                 { g: "VoiceStudio or Phonon voice, and a saved job lists this passage", rows: [
                   { f: "PR", to: "SV", t: "call", n: "GET /api/preparations/:id/audio/:i", say: "A background job already rendered this passage, so the stored clip is fetched — no second render.",
-                    d: "preparedAudio looks the cache key up in the jobs saved in localStorage. 404 or 410 (expired, or the device already had it) falls back to normal generation.",
+                    d: "Playback checks the shared catalogue for a ready clip. A missing passage in a queued Phonon reading goes straight to live speech. A job saved on this device can supply clips before the catalogue catches up. HTTP 404 or 410 also sends playback to live speech.",
                     code: [SRC + "engine/preparation.ts#export async function preparedAudio(", "apps/web/vite.prepare.ts#async audio("] },
                   { f: "SV", to: "PR", t: "ret", n: "stored clip" },
                   { f: "PR", to: "PR", t: "self", n: "check for noise (garbled → ask for a fresh take)", code: [SRC + "engine/providers.ts#const chunk = prepared && !garbled"] },
@@ -746,7 +746,7 @@ const SEQS = {
             { f: "PR", to: "EN", t: "ret", n: "Chunk" },
           ] },
           { f: "EN", to: "PL", t: "ret", n: "prepared" },
-          { f: "PL", to: "UI", t: "async", n: "toast “Audio prepared”", say: "“Audio prepared — playback no longer waits on the server.”" },
+          { f: "PL", to: "UI", t: "async", n: "toast “Audio prepared”", say: "“Audio prepared on the server.”" },
         ] },
         { g: "error or cancelled", rows: [
           { f: "PR", to: "EN", t: "ret", n: "throws (the server’s message)", say: "The job failed or was cancelled." },
@@ -814,7 +814,7 @@ const SEQS = {
         { op: "loop", id: "clips", g: "≤ 8 per pass", rows: [
           { f: "PR", to: "DB", t: "call", n: "audio.get(key)", say: "Clips only this device has are shared, so other devices needn’t render them." },
           { f: "DB", to: "PR", t: "ret", n: "clip" },
-          { f: "PR", to: "SV", t: "call", n: "PUT /api/preparations/:id/audio/:i", d: "30 s timeout; up to 32 MB.", code: [SRC + "engine/preparation.ts#for (const job", "apps/web/vite.prepare.ts#async publish("] },
+          { f: "PR", to: "SV", t: "call", n: "PUT /api/preparations/:id/audio/:i", d: "30 s timeout; up to 32 MB.", code: [SRC + "engine/preparation.ts#for (const job of shared) for (const index", "apps/web/vite.prepare.ts#async publish("] },
           { f: "SV", to: "DK", t: "async", n: "shared-<key>.bin + .json" },
           { f: "SV", to: "PR", t: "ret", n: "published" },
         ] },

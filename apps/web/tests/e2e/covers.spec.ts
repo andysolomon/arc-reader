@@ -153,7 +153,7 @@ test("a cover opens full screen, steps to the next, and the gallery shows them a
   await expect(page.getByRole("dialog", { name: "The starter" })).toContainText("2 of 3");
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-image-viewer=grid]")).toBeVisible();
-  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.locator("[data-image-viewer]")).toHaveCount(0);
   await expect(text.getByRole("button", { name: "All 3 covers" })).toBeFocused();
 });

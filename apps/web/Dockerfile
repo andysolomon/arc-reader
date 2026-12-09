@@ -3,7 +3,11 @@
 FROM node:24-slim
 
 ENV CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-RUN corepack enable
+# Codex uses the system trust store. Give the slim image the same public roots Node uses.
+RUN mkdir -p /etc/ssl/certs && node -p 'require("node:tls").rootCertificates.join("\n")' > /etc/ssl/certs/ca-certificates.crt
+RUN corepack enable && npm install --global @openai/codex@0.174.0 && codex --version
+# Keep the subscription login on the existing private library volume across pod restarts.
+ENV CODEX_HOME=/app/library/.codex
 # Takes the sound out of a post's video for transcription (vite.transcribe.ts). One static binary
 # of 140 MB; Debian's ffmpeg package would add 480 MB.
 COPY --from=mwader/static-ffmpeg:8.0 /ffmpeg /usr/local/bin/ffmpeg
@@ -41,4 +45,4 @@ ENV VITE_PHONON_TTS_MODEL=$VITE_PHONON_TTS_MODEL
 
 WORKDIR /app/apps/web
 EXPOSE 4173
-CMD ["node_modules/.bin/vite", "preview", "--host", "0.0.0.0", "--port", "4173", "--strictPort"]
+CMD ["sh", "-c", "mkdir -p -m 700 \"$CODEX_HOME\" && exec node_modules/.bin/vite preview --host 0.0.0.0 --port 4173 --strictPort"]

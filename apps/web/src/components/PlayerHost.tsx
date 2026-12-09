@@ -9,11 +9,13 @@ import { LOCAL_ENGINE } from "../engine/types";
 import { useSettings } from "../state/settings";
 import { usePlayer, engine } from "../state/player";
 import { unavailableMessage } from "../engine/engine";
-import { isPaidEngine } from "../engine/providers";
+import { preparesOnServer } from "../engine/providers";
 import { useLibrary } from "../state/library";
 import { toast } from "../state/toast";
 import { writeClipboardText } from "../lib/clipboard";
 import { useBreakpoint } from "../hooks/useMedia";
+import { useBack } from "../hooks/useBack";
+import { isReader, isShare } from "../shell/routes";
 import { downloadFile } from "../lib/webmOpus";
 
 function safeName(s: string) {
@@ -26,6 +28,7 @@ export function PlayerHost() {
   const browserOnly = useSettings((s) => s.engine === LOCAL_ENGINE);
   const { pathname } = useLocation();
   const navigate = useNavigate();
+  const back = useBack("/library");
   const p = usePlayer();
   const focus = usePlayer((s) => s.focus);
   const voice = getVoice(p.voiceId);
@@ -94,7 +97,7 @@ export function PlayerHost() {
   // Slow engines (cloning on CPU) can't keep up with playback: render the whole document ahead.
   // Paid engines keep up and would bill the whole document up front, so they don't offer it.
   const prerender = p.prerendering;
-  const extraMenu: PlayerProps["extraMenu"] = !prerender && (voice.engine === LOCAL_ENGINE || isPaidEngine(voice.engine) || p.offline) ? [] : [
+  const extraMenu: PlayerProps["extraMenu"] = !prerender && (!preparesOnServer(voice.engine) || p.offline) ? [] : [
     prerender
       ? { id: "prerender", label: `Stop preparing (${prerender.done}/${prerender.total})`, icon: <Square size={16} strokeWidth={1.5} />, onSelect: p.cancelPrerender }
       : { id: "prerender", label: "Prepare audio", icon: <Zap size={16} strokeWidth={1.5} />, onSelect: () => void p.prerender() },
@@ -119,6 +122,11 @@ export function PlayerHost() {
     onDownload,
     onShare,
     onAddToLibrary,
+    // On the reader, leave that screen too. Elsewhere the bar just goes away.
+    onClose: () => {
+      if (isReader(pathname) && !isShare(pathname)) back();
+      usePlayer.getState().close();
+    },
     // The same in-place picker as the avatar; voices with audio saved for this document come first.
     onChangeVoice: () => setPickerOpen(true),
     menuOpen: p.menuOpen,

@@ -48,17 +48,14 @@ export interface CoverConfig {
   /** Where manifests, art and the day's count are kept */
   directory: string;
   enabled: boolean;
-  /**
-   * Who draws: a text model on OpenCode Go, drawing SVG under the chat subscription, or
-   * OpenAI's image model, billed per picture.
-   */
-  artist: "opencode" | "openai";
-  /** OpenAI's key, for the `openai` artist; the OpenCode key is the one the summaries use */
+  /** SVG from a ChatGPT subscription or OpenCode, or raster art from OpenAI */
+  artist: "codex" | "opencode" | "openai";
+  /** Server-side key for the OpenAI image endpoint */
   apiKey: string;
   baseUrl: string;
-  /** The model that draws: an image model for `openai`, a chat model for `opencode` */
+  /** The image or chat model that renders the illustration */
   model: string;
-  /** Models whose art for the same text is kept rather than drawn again: the other artist's */
+  /** Models whose existing art for the same text can be reused */
   reuse: string[];
   size: string;
   quality: string;
@@ -83,19 +80,29 @@ const whole = (value: string | undefined, fallback: number, min: number, max: nu
   return value && Number.isInteger(n) && n >= min ? Math.min(n, max) : fallback;
 };
 
+const SOL_MODEL = "gpt-6.2-sol";
+const GO_MODEL = "gpt-6-luna";
+const KIMI_MODEL = "kimi-k3.1-pro";
+
 export function coverConfig(env: Record<string, string | undefined>, directory: string): CoverConfig {
-  const artist = env.COVER_ARTIST === "openai" ? "openai" : "opencode";
+  // Existing SVG model overrides selected a model on LLM_URL before the Codex artist was available.
+  const goOverride = env.COVER_SVG_MODEL && env.COVER_SVG_MODEL !== SOL_MODEL;
+  const artist = env.COVER_ARTIST === "openai" ? "openai"
+    : env.COVER_ARTIST === "opencode" || (!env.COVER_ARTIST && goOverride) ? "opencode" : "codex";
+  const svgModel = env.COVER_SVG_MODEL || (artist === "opencode" ? GO_MODEL : SOL_MODEL);
+  const imageModel = env.COVER_IMAGE_MODEL || "gpt-image-2";
+  const model = artist === "openai" ? imageModel : svgModel;
   return {
     directory,
     enabled: !/^(?:off|0|false|no)$/i.test(env.COVERS ?? ""),
     artist,
     apiKey: env.OPENAI_API_KEY ?? "",
     baseUrl: (env.OPENAI_URL || "https://api.openai.com").replace(/\/$/, "").replace(/\/v1$/, ""),
-    model: artist === "openai" ? env.COVER_IMAGE_MODEL || "gpt-image-2" : env.COVER_SVG_MODEL || "gpt-6-luna",
-    reuse: [artist === "openai" ? env.COVER_SVG_MODEL || "gpt-6-luna" : env.COVER_IMAGE_MODEL || "gpt-image-2"],
+    model,
+    reuse: [...new Set([imageModel, svgModel, SOL_MODEL, GO_MODEL, KIMI_MODEL])].filter((other) => other !== model),
     size: env.COVER_IMAGE_SIZE || "1024x1024",
     quality: env.COVER_IMAGE_QUALITY || "low",
-    format: artist === "opencode" ? "svg" : env.COVER_IMAGE_FORMAT === "png" ? "png" : "webp",
+    format: artist !== "openai" ? "svg" : env.COVER_IMAGE_FORMAT === "png" ? "png" : "webp",
     dailyLimit: whole(env.COVER_DAILY_LIMIT, 200, 0, 100_000),
     articleDailyLimit: whole(env.COVER_ARTICLE_DAILY_LIMIT, 20, 0, 100_000),
     workers: whole(env.COVER_WORKERS, 1, 1, 4),
@@ -245,6 +252,39 @@ const ChatAnswer = Schema.Struct({
   choices: Schema.Array(Schema.Struct({ message: Schema.Struct({ content: Schema.String }) })),
 });
 
+type ReasoningEffort = "low" | "high" | "max";
+
+/** One SVG from a chat model on the summaries' endpoint. `reasoningEffort` is sent only when set. */
+function svgGenerate(keys: { key(): Promise<{ key: string }> }, upstream: string, fetchImpl: typeof fetch, model: string, reasoningEffort?: ReasoningEffort) {
+  const base = upstream.replace(/\/$/, "");
+  const refused = (message: string, retryable = false, hold?: "credits" | "busy" | "key") => new ImageError({ message, retryable, ...(hold ? { hold } : {}) });
+  const unusable = () => refused("The drawing model returned no usable cover. Retry the cover.", true);
+  return Effect.fn("ImageModel.generateSvg")(function*(prompt: string) {
+    const { key } = yield* Effect.tryPromise({ try: () => keys.key(), catch: () => refused("No OpenCode key is set. Add one in Settings.", false, "key") });
+    if (!key) return yield* refused("No OpenCode key is set. Add one in Settings.", false, "key");
+    const response = yield* Effect.tryPromise({
+      try: (signal) => fetchImpl(`${base}/v1/chat/completions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "user-agent": "readaloud/0.1", "x-opencode-session": "readaloud-covers" },
+        body: JSON.stringify({ model, max_tokens: 16_000, messages: svgMessages(prompt), ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}) }),
+        signal,
+      }),
+      catch: () => refused("OpenCode could not be reached. Retry the cover.", true),
+    });
+    if (!response.ok) {
+      return yield* response.status === 401 ? refused("OpenCode did not accept the key. Check it in Settings.", false, "key")
+        : response.status === 402 ? refused("OpenCode has no credits left to draw with. Covers wait until credits are added.", false, "credits")
+        : response.status === 429 ? refused("OpenCode's usage limit is reached for now. Covers carry on when it resets.", true, "busy")
+        : refused(`OpenCode request failed (${response.status}). Retry the cover.`, response.status >= 500);
+    }
+    const chat = yield* Effect.tryPromise({ try: () => response.json() as Promise<unknown>, catch: unusable })
+      .pipe(Effect.flatMap(Schema.decodeUnknownEffect(ChatAnswer)), Effect.mapError(unusable));
+    const svg = cleanSvg(chat.choices[0]?.message.content ?? "");
+    if (!svg) return yield* unusable();
+    return new Uint8Array(Buffer.from(svg, "utf8"));
+  }, Effect.timeoutOrElse({ duration: "240 seconds", orElse: () => Effect.fail(refused("The drawing model took too long. Retry the cover.", true)) }));
+}
+
 export class ImageModel extends Context.Service<ImageModel, {
   /** One picture for the prompt, in the format the settings name. Never retried here: the caller decides what is safe to ask twice. */
   generate(prompt: string): Effect.Effect<Uint8Array, ImageError>;
@@ -300,33 +340,8 @@ export class ImageModel extends Context.Service<ImageModel, {
     ImageModel,
     Effect.gen(function*() {
       const settings = yield* CoverSettings;
-      const base = upstream.replace(/\/$/, "");
-      const refused = (message: string, retryable = false, hold?: "credits" | "busy" | "key") => new ImageError({ message, retryable, ...(hold ? { hold } : {}) });
-      const unusable = () => refused("The drawing model returned no usable cover. Retry the cover.", true);
-      const generate = Effect.fn("ImageModel.generateSvg")(function*(prompt: string) {
-        const { key } = yield* Effect.tryPromise({ try: () => keys.key(), catch: () => refused("No OpenCode key is set. Add one in Settings.", false, "key") });
-        if (!key) return yield* refused("No OpenCode key is set. Add one in Settings.", false, "key");
-        const response = yield* Effect.tryPromise({
-          try: (signal) => fetchImpl(`${base}/v1/chat/completions`, {
-            method: "POST",
-            headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "user-agent": "readaloud/0.1", "x-opencode-session": "readaloud-covers" },
-            body: JSON.stringify({ model: settings.model, max_tokens: 16_000, messages: svgMessages(prompt) }),
-            signal,
-          }),
-          catch: () => refused("OpenCode could not be reached. Retry the cover.", true),
-        });
-        if (!response.ok) {
-          return yield* response.status === 401 ? refused("OpenCode did not accept the key. Check it in Settings.", false, "key")
-            : response.status === 402 ? refused("OpenCode has no credits left to draw with. Covers wait until credits are added.", false, "credits")
-            : response.status === 429 ? refused("OpenCode's usage limit is reached for now. Covers carry on when it resets.", true, "busy")
-            : refused(`OpenCode request failed (${response.status}). Retry the cover.`, response.status >= 500);
-        }
-        const chat = yield* Effect.tryPromise({ try: () => response.json() as Promise<unknown>, catch: unusable })
-          .pipe(Effect.flatMap(Schema.decodeUnknownEffect(ChatAnswer)), Effect.mapError(unusable));
-        const svg = cleanSvg(chat.choices[0]?.message.content ?? "");
-        if (!svg) return yield* unusable();
-        return new Uint8Array(Buffer.from(svg, "utf8"));
-      }, Effect.timeoutOrElse({ duration: "240 seconds", orElse: () => Effect.fail(refused("The drawing model took too long. Retry the cover.", true)) }));
+      // Kimi as the chosen artist stays on low. The backup path asks for high on its own.
+      const generate = svgGenerate(keys, upstream, fetchImpl, settings.model, settings.model === KIMI_MODEL ? "low" : undefined);
       return ImageModel.of({ generate });
     }),
   );
@@ -335,6 +350,40 @@ export class ImageModel extends Context.Service<ImageModel, {
   static readonly layerNone = Layer.succeed(ImageModel, ImageModel.of({
     generate: () => Effect.fail(new ImageError({ message: "No OpenCode key is set. Add one in Settings.", retryable: false, hold: "key" })),
   }));
+}
+
+/** What the backup artist actually drew, recorded on the sheet in place of the artist that was turned away. */
+export interface BackupDrawing { bytes: Uint8Array; model: string; format: "svg" }
+
+/**
+ * Kimi K3.1 Pro, when Codex or OpenAI's image API cannot draw. Absent (the try answers nothing)
+ * when no summaries key is set, so the original refusal still holds the queue.
+ */
+export class CoverBackup extends Context.Service<CoverBackup, {
+  try(prompt: string): Effect.Effect<Option.Option<BackupDrawing>, ImageError>;
+}>()("readaloud/covers/CoverBackup") {
+  static readonly layerOff = Layer.succeed(CoverBackup, CoverBackup.of({
+    try: () => Effect.succeed(Option.none()),
+  }));
+
+  /** Latest Kimi on OpenCode Go, at high reasoning effort. */
+  static readonly layerKimi = (keys: { key(): Promise<{ key: string }> }, upstream: string, fetchImpl: typeof fetch = fetch) => Layer.effect(
+    CoverBackup,
+    Effect.sync(() => {
+      const generate = svgGenerate(keys, upstream, fetchImpl, KIMI_MODEL, "high");
+      return CoverBackup.of({
+        try: (prompt) => Effect.gen(function*() {
+          const stored = yield* Effect.tryPromise({
+            try: () => keys.key(),
+            catch: () => new ImageError({ message: "No OpenCode key is set. Add one in Settings.", retryable: false, hold: "key" }),
+          });
+          if (!stored.key) return Option.none<BackupDrawing>();
+          const bytes = yield* generate(prompt);
+          return Option.some<BackupDrawing>({ bytes, model: KIMI_MODEL, format: "svg" });
+        }),
+      });
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -476,10 +525,11 @@ export class Covers extends Context.Service<Covers, {
       const settings = yield* CoverSettings;
       const files = yield* CoverFiles;
       const images = yield* ImageModel;
+      const backup = yield* CoverBackup;
       const director = yield* ArtDirector;
       const documents = yield* Documents;
       // OpenCode's key is looked up when a cover is drawn, since it can be added in Settings at any time.
-      const configured = settings.enabled && (settings.artist === "opencode" || !!settings.apiKey);
+      const configured = settings.enabled && (settings.artist !== "openai" || !!settings.apiKey);
 
       /** One writer at a time: phones, the library and the workers all change the same manifests. */
       const exclusive = Semaphore.withPermit(yield* Semaphore.make(1));
@@ -672,12 +722,19 @@ export class Covers extends Context.Service<Covers, {
           yield* saveUsage;
           return at;
         }));
-        const bytes = yield* images.generate(prompt).pipe(
+        const retryImage = <A>(effect: Effect.Effect<A, ImageError>) => effect.pipe(
           Effect.retry(($) => $(Schedule.exponential(settings.retryDelayMs)).pipe(
             Schedule.upTo({ times: 2 }),
             Schedule.while(({ input }) => input.retryable),
           )),
-          // Turned away at the door: nothing was drawn, so it is not one of the day's.
+        );
+        // Codex or OpenAI turned this cover away: Kimi draws it when a summaries key is set.
+        const picture = yield* retryImage(images.generate(prompt)).pipe(
+          Effect.map((bytes) => ({ bytes, model: settings.model, format: settings.format })),
+          Effect.catchTag("ImageError", (error) => error.hold
+            ? retryImage(backup.try(prompt)).pipe(Effect.flatMap((found) => Option.isNone(found) ? Effect.fail(error) : Effect.succeed(found.value)))
+            : Effect.fail(error)),
+          // Turned away at the door, and the backup could not draw either: nothing was drawn, so it is not one of the day's.
           Effect.tapError((error) => error.hold ? exclusive(Effect.gen(function*() {
             const log = section.kind === "article" ? articles : drawn;
             const at = log.lastIndexOf(counted);
@@ -687,9 +744,9 @@ export class Covers extends Context.Service<Covers, {
         );
         stalled = undefined;
         const sheet = yield* files.saveArt({
-          asset: job.asset, prompt, model: settings.model, size: settings.size, quality: settings.quality, style: COVER_STYLE,
+          asset: job.asset, prompt, model: picture.model, size: settings.size, quality: settings.quality, style: COVER_STYLE,
           ...(direction ? { direction } : {}), createdAt: yield* Clock.currentTimeMillis,
-        }, bytes, settings.format);
+        }, picture.bytes, picture.format);
         yield* exclusive(settle(sheet));
       });
 

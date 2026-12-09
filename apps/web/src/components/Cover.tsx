@@ -38,7 +38,7 @@ function waitingWords(status: CoverEntry["status"], held: CoverHold | undefined)
   if (status === "generating") return { foot: "Drawing…", spoken: "is being drawn" };
   if (held === "credits") return { foot: "Paused · no credits", spoken: "is waiting: the image service is out of credits" };
   if (held === "limit") return { foot: "Paused · daily limit", spoken: "is waiting: today's limit on new covers is reached" };
-  if (held === "key") return { foot: "Paused · no model key", spoken: "is waiting: no model key is set in Settings" };
+  if (held === "key") return { foot: "Paused · no model key", spoken: "is waiting: the drawing service needs a valid login" };
   return { foot: "Cover queued", spoken: "is waiting to be drawn" };
 }
 

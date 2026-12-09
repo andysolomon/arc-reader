@@ -449,22 +449,26 @@ export const preparationRequests = (requests: SynthOptions[]): PreparationReques
   key: cacheKey(r), text: r.text, voice: r.voice, engine: r.engine, profile: r.profile, protocol: r.engine === PHONON_ENGINE ? "openai" : API_KIND,
 }));
 
-export async function prepareInBackground(requests: SynthOptions[], start: number, progress?: (done: number, total: number, status?: PreparationStatus) => void, signal?: AbortSignal) {
-  // Paid services, and a Phonon server reached without this web server, are generated from this device instead.
-  if (requests.every((r) => hasOwnServer(r.engine) && !preparesOnServer(r.engine))) return;
+export async function prepareInBackground(requests: SynthOptions[], start: number, progress?: (done: number, total: number, status?: PreparationStatus) => void, signal?: AbortSignal, deviceCache = false) {
   if (!requests.every((r) => preparesOnServer(r.engine))) throw new Error("Background preparation needs the built-in /api/vs connection.");
   const items = preparationRequests(requests);
   // Phonon refuses a request while it generates another, so the passage being played is
   // taken from the reading the server is about to start, not asked for a second time.
   const submitted = requests.some((r) => r.engine === PHONON_ENGINE) ? announcePreparation(items.map((item) => item.key)) : undefined;
   try {
-    const cached = await audioCache.hasMany(items.map(item => item.key)).catch(() => []);
-    items.forEach((item, i) => { item.cached = cached[i] ?? false; });
-    signal?.throwIfAborted();
-    if (items.every((item) => item.cached) && !hasActivePreparation(items)) {
-      progress?.(items.length, items.length);
-      return;
+    // An explicit device save tells the server which passages are already stored here, so a
+    // resumed copy is not generated again. Preparing for the server must not: a cached flag
+    // would leave that passage off the server.
+    if (deviceCache) {
+      const cached = await audioCache.hasMany(items.map((item) => item.key)).catch(() => []);
+      items.forEach((item, i) => { item.cached = cached[i] ?? false; });
+      signal?.throwIfAborted();
+      if (items.every((item) => item.cached) && !hasActivePreparation(items)) {
+        progress?.(items.length, items.length);
+        return;
+      }
     }
+    signal?.throwIfAborted();
     return await prepareAudio(items, start, progress, signal, submitted);
   } finally {
     submitted?.();
@@ -516,7 +520,10 @@ export async function synthesize(opts: SynthOptions): Promise<Chunk> {
       words: prepared.headers.get("x-word-timings") ?? undefined, voiced: score ? Number(score) : undefined,
     }, opts);
     const chunk = await renderAudio(opts, clip);
-    await toCache(opts, chunk, opts.requireSaved);
+    // A clip taken from the preparation server stays there until this device asks to save the
+    // reading. A clip this device just generated is kept, so replaying it is not generated again.
+    const streamed = Boolean(clip && !garbled(clip.voiced));
+    if (opts.requireSaved || cached || !streamed) await toCache(opts, chunk, opts.requireSaved);
     return chunk;
   } catch (e) {
     if ((e as Error).name === "AbortError") throw e;

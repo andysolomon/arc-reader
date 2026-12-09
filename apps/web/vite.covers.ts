@@ -3,10 +3,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect, Layer, ManagedRuntime, Option, Schema } from "effect";
 import type { Connect, Plugin } from "vite";
 import type { DocRecord } from "./src/lib/db";
+import { codexArtist, type drawWithCodex } from "./vite.covers.codex";
 import { LlmKeyStore } from "./vite.llm";
 import { sendJson } from "./vite.json";
 import type { LibraryChanges } from "./vite.library";
-import { ArtDirector, CoverFiles, CoverSettings, Covers, Documents, ImageModel, coverConfig, type CoverConfig } from "./vite.covers.service";
+import { ArtDirector, CoverBackup, CoverFiles, CoverSettings, Covers, Documents, ImageModel, coverConfig, type CoverConfig } from "./vite.covers.service";
 
 /** What the cover service is built on. Tests swap the outside world for stand-ins here. */
 export interface CoverParts {
@@ -16,16 +17,22 @@ export interface CoverParts {
   fetch?: typeof fetch;
   /** Decides what each cover shows; without one, covers are drawn from their text alone */
   director?: Layer.Layer<ArtDirector, never, CoverSettings>;
+  codex?: typeof drawWithCodex;
   /** Where the `opencode` artist draws: the summaries' key and endpoint */
   opencode?: { keys: { key(): Promise<{ key: string }> }; upstream: string };
 }
 
-export function coverLayer({ config, documents, fetch: fetchImpl = fetch, director = ArtDirector.layerNone, opencode }: CoverParts) {
+export function coverLayer({ config, documents, fetch: fetchImpl = fetch, director = ArtDirector.layerNone, opencode, codex }: CoverParts) {
   const artist = config.artist === "openai" ? ImageModel.layerOpenAi(fetchImpl)
+    : config.artist === "codex" ? codexArtist(codex)
     : opencode ? ImageModel.layerSvg(opencode.keys, opencode.upstream, fetchImpl)
     : ImageModel.layerNone;
+  // Codex and the OpenAI image API fall back to Kimi. The OpenCode artist is already that subscription.
+  const backup = opencode && config.artist !== "opencode"
+    ? CoverBackup.layerKimi(opencode.keys, opencode.upstream, fetchImpl)
+    : CoverBackup.layerOff;
   return Covers.layer.pipe(
-    Layer.provide(Layer.mergeAll(CoverFiles.layer, artist, director, Documents.layerLibrary(documents))),
+    Layer.provide(Layer.mergeAll(CoverFiles.layer, artist, backup, director, Documents.layerLibrary(documents))),
     Layer.provide(Layer.succeed(CoverSettings, config)),
   );
 }

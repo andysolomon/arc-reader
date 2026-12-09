@@ -97,7 +97,10 @@ export function prioritizePreparation(id: string, now = false): Promise<Preparat
   });
 }
 export function serverPreparedKeys(): string[] {
-  return [...new Set(shared.flatMap((job) => job.available.map((index) => job.keys[index])))];
+  const remote = shared.flatMap((job) => job.available.map((index) => job.keys[index]));
+  // A reading this device just finished is prepared even before the next catalogue refresh.
+  const local = saved().flatMap((job) => job.ready ?? []);
+  return [...new Set([...remote, ...local])];
 }
 const matches = (job: SharedPreparation, requests: PreparationRequest[]) => job.keys.length === requests.length && job.keys.every((key, i) => key === requests[i].key);
 interface SavedPreparation {
@@ -105,6 +108,8 @@ interface SavedPreparation {
   signature: string;
   keys: string[];
   active: boolean;
+  /** Passage keys the server kept, once the job finished. Cached-on-device passages are left out. */
+  ready?: string[];
 }
 type PreparationProgress = (done: number, total: number, status?: PreparationStatus) => void;
 interface PreparationObserver { signal?: AbortSignal; progress?: PreparationProgress }
@@ -305,7 +310,8 @@ export async function prepareAudio(requests: PreparationRequest[], start: number
       ({ done, total } = status);
       progress?.(status.done, status.total, status);
       if (status.state !== "running") {
-        save(saved().map((job) => job.id === id ? { ...job, active: false } : job));
+        const ready = status.state === "done" ? requests.filter((item) => !item.cached).map((item) => item.key) : undefined;
+        save(saved().map((job) => job.id === id ? { ...job, active: false, ...(ready ? { ready } : {}) } : job));
         if (status.state === "error") throw new Error(status.error || "Could not prepare audio. Please retry.");
         if (status.state === "cancelled") throw new Error("Audio preparation was cancelled.");
         return;
@@ -317,6 +323,21 @@ export async function prepareAudio(requests: PreparationRequest[], start: number
     session.observers.delete(observer);
     if (!session.observers.size && sessions.get(fingerprint) === session) sessions.delete(fingerprint);
   }
+}
+
+function findPreparedClip(key: string) {
+  // The same text can occur twice. Use the index the server actually has.
+  for (const job of shared) {
+    const index = job.available.find((i) => job.keys[i] === key);
+    if (index !== undefined) return { id: job.id, index };
+  }
+  const running = shared.find((job) => job.state === "running" && job.keys.includes(key)
+    && !(job.engine === "phonon" && job.queued));
+  // Newly submitted readings can precede a catalogue poll. A locally saved job
+  // already in the catalogue may be cancelled with only some of its clips ready.
+  const entry = running ?? saved().slice().reverse().find((job) =>
+    job.keys.includes(key) && !shared.some((known) => known.id === job.id));
+  return entry && { id: entry.id, index: entry.keys.indexOf(key) };
 }
 
 /** Fetch a server-rendered clip before attempting another generation. */
@@ -332,13 +353,11 @@ export async function preparedAudio(key: string, signal?: AbortSignal): Promise<
     });
     signal?.throwIfAborted();
   }
-  const ready = shared.find((job) => job.available.some((index) => job.keys[index] === key));
-  const running = shared.find((job) => job.state === "running" && job.keys.includes(key));
-  const entry = ready || saved().slice().reverse().find((job) => job.keys.includes(key)) || running;
-  if (!entry) return null;
+  const clip = findPreparedClip(key);
+  if (!clip) return null;
   // The clip is read whole inside the time limit, so a connection that stalled while the
   // phone was asleep fails and is retried instead of holding the reading forever.
-  const response = await request(`${BASE}/${entry.id}/audio/${entry.keys.indexOf(key)}`, { signal, timeoutMs: CLIP_TIMEOUT_MS });
+  const response = await request(`${BASE}/${clip.id}/audio/${clip.index}`, { signal, timeoutMs: CLIP_TIMEOUT_MS });
   // The server cache may have expired. Ordinary generation remains available.
   if (response.status === 404 || response.status === 410) return null;
   if (!response.ok) {
