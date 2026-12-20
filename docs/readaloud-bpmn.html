@@ -955,7 +955,7 @@ const DIAGRAMS = {
     nodes: [
       { id: "S_write", t: "start", n: "A document or position is saved", lw: 84, x: 100, y: 85, lane: "L_store", d: "Creating, editing, favoriting, filing on a shelf, deleting, or the player saving the reading position." },
       { id: "T_outbox", t: "task", n: "Write it and queue it in the outbox", x: 230, y: 85, lane: "L_store",
-        d: "docs.put writes the record and an outbox entry (doc:<id>) in one transaction. Deleting also removes the position and queues a deletion. positions.put adds one to reads when a reading was completed and queues position:<docId>.",
+        d: "docs.put writes the record and an outbox entry (doc:<id>) in one transaction. Deleting also removes the position and queues a deletion; a later save of that document while its deletion waits (a job that read it just before) is dropped, so the deletion still reaches the server. positions.put adds one to reads when a reading was completed and queues position:<docId>.",
         code: [SRC + "lib/db.ts#async put(rec: DocRecord", SRC + "lib/db.ts#async delete(", SRC + "lib/db.ts#async put(rec: PositionRecord"] },
       { id: "E_notify", t: "end", ev: "message", n: "notifyLibrary()", x: 360, y: 85, lane: "L_store", d: "Tells the sync loop something changed.", code: [SRC + "lib/db.ts#async put(rec: DocRecord … notifyLibrary();"] },
       { id: "S_change", t: "start", ev: "message", n: "Library changed", lp: "t", x: 100, y: 225, lane: "L_sync", d: "After a write, debounced by 400 ms.", code: [SRC + "lib/librarySync.ts#debounce"] },

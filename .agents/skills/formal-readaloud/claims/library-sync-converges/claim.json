@@ -1,0 +1,191 @@
+{
+  "kind": "tla",
+  "promise": "Every device ends up with the same library as the server, holding the newest change to each document and the same place in it, and a document someone deleted ends up gone everywhere.",
+  "harm": "A change made on one device is silently lost or two devices disagree for good, or a deleted document comes back on every device.",
+  "spec": "LibrarySync.tla",
+  "constants": [
+    "Devs = {A, B}",
+    "Adder = A",
+    "MaxEdits = 1",
+    "MaxListens = 1",
+    "LateRequests = {FALSE}"
+  ],
+  "invariants": [],
+  "temporal": [
+    "Converges",
+    "DeleteWins"
+  ],
+  "reaches": [
+    "\\E v \\in Devs : phase[v] = \"asked\"",
+    "\\E v \\in Devs : phase[v] = \"sent\" /\\ round[v] = 2",
+    "\\E v \\in Devs : phase[v] = \"sent\" /\\ reply[v].ok /\\ obDoc[v].k = \"doc\" /\\ ~obDoc[v].out",
+    "\\E v \\in Devs : reading[v] /\\ obDoc[v].k = \"delete\"",
+    "\\A v \\in Devs : ldoc[v] = 2 /\\ lpos[v].t > 0",
+    "sdel /\\ \\A v \\in Devs : ldoc[v] = 0"
+  ],
+  "bounds": "Two devices and one document that device A has just added, with one more write to it, one saved position and one delete, in every order with any number of syncs, timeouts and lost answers. A request the device gave up on never reaches the server later.",
+  "assumptions": [
+    "Device clocks agree, and no two writes of a document carry the same millisecond. The newest updatedAt wins: a device whose clock runs behind loses its changes to older ones, as librarySync.test.ts 'takes the server's copy when the server refused this device's older edit' expects, and two writes stamped in the same millisecond can leave two devices disagreeing until the next write.",
+    "Every writer stamps updatedAt with Date.now() when it writes, as updateDocument, summaries, transcripts, preparation and Voices do.",
+    "The device and the app stay open: a sync starts every few seconds, the server answers, and the network does not fail every request for ever (Converges and DeleteWins only).",
+    "IndexedDB runs each transaction whole or not at all, and runs transactions on the same stores one at a time.",
+    "The server answers one request at a time, as LibraryService.serialized does, and library.json survives a restart.",
+    "The library was already imported from the old browser stores (migrate's shared-library-imported mark is set).",
+    "Each sync sends the whole outbox in one batch: at most 100 changes and 8 MB."
+  ],
+  "notCovered": [
+    "A request the device gave up on that reaches the server after later ones. The spec has it (LateRequests = {FALSE, TRUE}), but the claim leaves it out: with it the state graph is ten times larger than the bridge can be handed.",
+    "Two open tabs on one device. Each tab has its own inflight sync over the same IndexedDB, and a tab can apply an older answer after the other tab synced newer changes.",
+    "More than one write per device, more than one document, two saved places, and read counts above one. With one write, no device can hold a change of its own while a newer copy comes down, so CopyNeverOlder (in the spec) is not part of the claim; and with one saved place, nothing here checks that a place or a read count never goes back.",
+    "What a write changes inside a document. A copy is named by its time only, so a writer that read an older copy and puts it back after a newer one arrived overwrites that newer change, and nothing here notices.",
+    "The server writing documents itself (LibraryService.save, for a book's missing chapters), restores of library.json, and a lost outbox.",
+    "A sync whose answer leaves documents to fetch in several /docs pieces, and the 'has not finished syncing' check at the end, which changes only the status shown.",
+    "Audio, covers and anything else outside docs, positions and the outbox."
+  ],
+  "map": [
+    {
+      "model": "ReadLatest",
+      "code": "apps/web/src/lib/db.ts",
+      "anchor": "get: async (id: string) => (await db()).get(\"docs\", id),"
+    },
+    {
+      "model": "Put",
+      "code": "apps/web/src/lib/db.ts",
+      "anchor": "async put(rec: DocRecord) {"
+    },
+    {
+      "model": "Delete",
+      "code": "apps/web/src/lib/db.ts",
+      "anchor": "async delete(id: string) {"
+    },
+    {
+      "model": "Listen",
+      "code": "apps/web/src/lib/db.ts",
+      "anchor": "async put(rec: PositionRecord, opts: { completed?: boolean } = {}) {"
+    },
+    {
+      "model": "Send",
+      "code": "apps/web/src/lib/librarySync.ts",
+      "anchor": "const queued = await d.getAll(\"outbox\");"
+    },
+    {
+      "model": "Commit",
+      "code": "apps/web/vite.library.ts",
+      "anchor": "private commit(changes: LibraryChange[]): Promise<LibrarySnapshot> {"
+    },
+    {
+      "model": "Apply",
+      "code": "apps/web/src/lib/librarySync.ts",
+      "anchor": "async function apply(snapshot: LibraryManifest, sent: PendingChange[]): Promise<string[]> {"
+    },
+    {
+      "model": "ServeDocs",
+      "code": "apps/web/vite.library.ts",
+      "anchor": "async docs(raw: unknown): Promise<LibraryDocs> {"
+    },
+    {
+      "model": "Store",
+      "code": "apps/web/src/lib/librarySync.ts",
+      "anchor": "async function store(records: DocRecord[]) {"
+    },
+    {
+      "model": "GiveUp",
+      "code": "apps/web/src/lib/librarySync.ts",
+      "anchor": "useLibrarySync.setState({ status: \"offline\", pending, error: (error as Error).message });"
+    }
+  ],
+  "covers": [
+    "apps/web/src/lib/libraryProtocol.ts",
+    "packages/practice/src/request.ts",
+    "apps/web/src/lib/hash.ts",
+    "apps/web/vite.files.ts",
+    "apps/web/src/lib/links.ts"
+  ],
+  "bridge": "bridge.mjs",
+  "breaks": [
+    {
+      "name": "the server keeps the first copy it got",
+      "in": "spec",
+      "find": "(sdoc = 0 \\/ m.doc.t >= sdoc)",
+      "replace": "sdoc = 0",
+      "fails": "Converges"
+    },
+    {
+      "name": "a job's save replaces a queued delete",
+      "in": "spec",
+      "find": "IF obDoc[v].k = \"delete\"",
+      "replace": "IF FALSE",
+      "fails": "DeleteWins"
+    },
+    {
+      "name": "a job's save replaces a queued delete",
+      "in": "apps/web/src/lib/db.ts",
+      "find": "if ((await tx.objectStore(\"outbox\").get(key))?.change.kind !== \"delete\") {",
+      "replace": "if (true) {",
+      "fails": "bridge"
+    },
+    {
+      "name": "acknowledging a change by its key drops one made during the request",
+      "in": "apps/web/src/lib/librarySync.ts",
+      "find": "if ((await outbox.get(item.key))?.token === item.token) await outbox.delete(item.key);",
+      "replace": "await outbox.delete(item.key);",
+      "fails": "bridge"
+    },
+    {
+      "name": "store() overwrites a change waiting in the outbox",
+      "in": "apps/web/src/lib/librarySync.ts",
+      "find": "if (!await tx.objectStore(\"outbox\").get(`doc:${record.id}`)) await tx.objectStore(\"docs\").put(record);",
+      "replace": "await tx.objectStore(\"docs\").put(record);",
+      "fails": "bridge"
+    },
+    {
+      "name": "a deletion from the server leaves the device's queued change",
+      "in": "apps/web/src/lib/librarySync.ts",
+      "find": "await outbox.delete(`doc:${id}`);",
+      "replace": "",
+      "fails": "bridge"
+    },
+    {
+      "name": "deleting a document leaves its position queued",
+      "in": "apps/web/src/lib/db.ts",
+      "find": "await tx.objectStore(\"outbox\").delete(`position:${id}`);",
+      "replace": "",
+      "fails": "bridge"
+    },
+    {
+      "name": "a position is saved for a document the device lacks",
+      "in": "apps/web/src/lib/db.ts",
+      "find": "if (await tx.objectStore(\"docs\").get(rec.docId)) {",
+      "replace": "if (true) {",
+      "fails": "bridge"
+    },
+    {
+      "name": "the server takes an older copy",
+      "in": "apps/web/vite.library.ts",
+      "find": "rec.updatedAt >= docs.get(rec.id)!.updatedAt",
+      "replace": "true",
+      "fails": "bridge"
+    },
+    {
+      "name": "the server forgets its tombstones",
+      "in": "apps/web/vite.library.ts",
+      "find": "if (!deleted.has(rec.id) && (",
+      "replace": "if ((",
+      "fails": "bridge"
+    },
+    {
+      "name": "/docs leaves out a document it does not have",
+      "in": "apps/web/vite.library.ts",
+      "find": "if (!record) { missing.push(wanted); continue; }",
+      "replace": "if (!record) continue;",
+      "fails": "bridge"
+    }
+  ],
+  "timeout": 900,
+  "memory": "4g",
+  "ignores": {
+    "apps/web/src/lib/audioLimit.ts": "db.ts imports it to size the audio cache, which the library sync never touches",
+    "apps/web/src/lib/storage.ts": "db.ts imports it to measure audio storage, which the library sync never touches",
+    "apps/web/vite.json.ts": "sendJson writes the HTTP answer; the bridge calls LibraryService.request directly, as the endpoint does"
+  }
+}

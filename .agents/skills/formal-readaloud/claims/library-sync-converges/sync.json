@@ -1,0 +1,15 @@
+{
+  "commit": "e4321cf",
+  "uncommitted": true,
+  "covered": {
+    "apps/web/src/lib/db.ts": "180abc5cd900a43017b377a42aef3c3271c0427018e7014719fe93413d39ac79",
+    "apps/web/src/lib/hash.ts": "f32b3841ce0ee4700b280925bd45db23aead3cb8a865345960db9a1ed23a2972",
+    "apps/web/src/lib/libraryProtocol.ts": "c9a7c4434e55a26107efb068f245d3d8efdfd30fac06057e2e32538feb6f8d07",
+    "apps/web/src/lib/librarySync.ts": "71ce47cd96aefa05496cc822d84f201a0e123704b33b95f4093d25d48746e01b",
+    "apps/web/src/lib/links.ts": "27285941c3889c1af4c8683705855d717ce2231cfc3fc1d2d6409b0ec0f76d87",
+    "apps/web/vite.files.ts": "9ffa024f6a9b416c20a517d61b9c4129f22a1c06ba8281385ee1cc0963f03ad2",
+    "apps/web/vite.library.ts": "ea6b7d39c8a7c64bc4ca3c9efa79d0dea52af48c25e26775f4577a35def1bf10",
+    "packages/practice/src/request.ts": "f56290a5d352c16cd19fead5de9f997abfe2ef90e07685ae6421809d6742fb29"
+  },
+  "claim": "cc5e38a1358e23fde05c034463beb5874732c1f5455b06a1642506e8647c202e"
+}

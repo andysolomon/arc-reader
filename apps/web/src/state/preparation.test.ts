@@ -50,7 +50,7 @@ beforeEach(async () => {
   localStorage.clear();
   usePreparation.setState({ jobs: [] });
   const database = await db();
-  await Promise.all([database.clear("docs"), database.clear("audio")]);
+  await Promise.all([database.clear("docs"), database.clear("audio"), database.clear("outbox")]);
   await Promise.all([docs.put(record("a")), docs.put(record("b"))]);
   // Stands in for the speech server: the clip it returns is saved, with word timings when asked for.
   vi.mocked(synthesize).mockImplementation(async (req) => {
