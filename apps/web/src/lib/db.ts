@@ -193,10 +193,15 @@ export const docs = {
   async put(rec: DocRecord) {
     const d = await db();
     const tx = d.transaction(["docs", "outbox"], "readwrite");
-    const record = { ...rec, updatedAt: Math.max(Date.now(), rec.updatedAt) };
-    // Cache and outbox commit together, including offline writes.
-    await tx.objectStore("docs").put(record);
-    await tx.objectStore("outbox").put(pendingChange(`doc:${rec.id}`, { kind: "doc", record }));
+    const key = `doc:${rec.id}`;
+    // A job that read the document before it was deleted saves it after: keep the queued delete,
+    // or the server never hears of it and the document comes back on every device.
+    if ((await tx.objectStore("outbox").get(key))?.change.kind !== "delete") {
+      const record = { ...rec, updatedAt: Math.max(Date.now(), rec.updatedAt) };
+      // Cache and outbox commit together, including offline writes.
+      await tx.objectStore("docs").put(record);
+      await tx.objectStore("outbox").put(pendingChange(key, { kind: "doc", record }));
+    }
     await tx.done;
     notifyLibrary();
     return rec.id;

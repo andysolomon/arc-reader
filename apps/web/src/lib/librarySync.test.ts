@@ -97,6 +97,19 @@ describe("offline library synchronization", () => {
     expect(await service.sync({ changes: [] })).toEqual({ docs: [], positions: [], deleted: ["a"] });
   });
 
+  it("keeps a delete when a job saves the copy it read just before", async () => {
+    await docs.put(doc("a"));
+    await syncLibrary();
+    // A summary job reads the document, the person deletes it, then the job saves its copy.
+    const read = (await docs.get("a"))!;
+    await docs.delete("a");
+    await docs.put({ ...read, title: "Summarized", updatedAt: Date.now() });
+    expect(await docs.get("a")).toBeUndefined();
+    expect((await (await db()).getAll("outbox")).map((item) => item.change.kind)).toEqual(["delete"]);
+    await syncLibrary();
+    expect(await service.sync({ changes: [] })).toEqual({ docs: [], positions: [], deleted: ["a"] });
+  });
+
   it("pulls other clients' edits, progress and deletions without echoing them as new writes", async () => {
     await syncLibrary();
     await service.sync({ changes: [{ kind: "doc", record: doc("other") }, { kind: "position", record: position("other") }] });
