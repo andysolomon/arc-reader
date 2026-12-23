@@ -92,13 +92,8 @@ export TF_VAR_cadence_image=$cadence_image
 tf app apply -input=false -auto-approve
 
 # Keep only the web and Cadence images that are running; VoiceStudio's 17 GB image stays.
-for image in $(docker exec "$node" crictl images -o json | python3 -c '
-import json, sys
-for image in json.load(sys.stdin)["images"]:
-    for name in image.get("repoTags", []):
-        if name.startswith(("docker.io/library/readaloud-web:", "docker.io/library/readaloud-cadence:")): print(name)'); do
-  case $image in "docker.io/library/$web_image" | "docker.io/library/$cadence_image") ;; *) docker exec "$node" crictl rmi "$image" >/dev/null 2>&1 || true ;; esac
-done
+# The new build is already live, so a failed cleanup is only a warning.
+deploy/kind/prune-images.sh "$web_image" "$cadence_image" || echo "warning: could not remove old images from the cluster" >&2
 docker image ls --format '{{.Repository}}:{{.Tag}}' readaloud-web | grep -vxE "readaloud-web:(latest|$tag)" | xargs -r docker rmi >/dev/null 2>&1 || true
 docker image ls --format '{{.Repository}}:{{.Tag}}' readaloud-cadence | grep -vxE "readaloud-cadence:$tag" | xargs -r docker rmi >/dev/null 2>&1 || true
 
